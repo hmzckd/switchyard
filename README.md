@@ -43,6 +43,22 @@ drives the tests, CI and load tests.
 
 Settings come from `SWITCHYARD_*` environment variables or a `.env` file; see `.env.example`.
 
+### Fake provider
+
+An OpenAI-compatible stand-in for a model server, used by the tests and the demos:
+
+```bash
+uv run fakeprovider
+curl -N http://127.0.0.1:8701/v1/chat/completions \
+  -H "content-type: application/json" \
+  -d '{"model": "sim-large", "messages": [{"role": "user", "content": "hello"}], "stream": true}'
+```
+
+Its speed, answer length and failures are set with `FAKE_*` environment variables, per request with
+`x-fake-*` headers (`x-fake-fail: 500 | 429 | hang | stall | cut`), or at runtime with `PUT /_behavior`.
+`POST /_chaos {"seconds": 30}` takes it down, `GET /_stats` counts generated tokens and cancelled streams, and
+`POST /_reset` restores the defaults.
+
 ## Checks
 
 ```bash

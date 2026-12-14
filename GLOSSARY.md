@@ -10,3 +10,5 @@
 | **Virtual key** | A key that Switchyard issues to a team. It is not a provider key; teams never see provider keys. |
 | **Token** | The unit models read and write and providers bill by. A word is usually one to three tokens. |
 | **OpenAI-compatible API** | The request and response shapes of OpenAI's `/v1` API, which most providers and client libraries use. |
+| **Stream** | An answer sent piece by piece as server-sent events (`data: {...}` lines ending with `data: [DONE]`), so the user sees the first words before the model has finished. |
+| **Fake provider** | A small OpenAI-compatible server in this repository whose speed, answer length and failures can be set. Tests, CI and load tests use it instead of a real model. |
