@@ -1,0 +1,44 @@
+[project]
+name = "switchyard"
+version = "0.1.0"
+description = "An OpenAI-compatible LLM gateway with per-key token budgets, fallback, caching and cost tracking."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.168",
+    "pydantic-settings>=2.16",
+    "uvicorn>=0.57",
+]
+
+[project.scripts]
+switchyard = "switchyard.__main__:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29",
+    "mypy>=2.4",
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
