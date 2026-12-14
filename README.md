@@ -59,6 +59,31 @@ Its speed, answer length and failures are set with `FAKE_*` environment variable
 `POST /_chaos {"seconds": 30}` takes it down, `GET /_stats` counts generated tokens and cancelled streams, and
 `POST /_reset` restores the defaults.
 
+### Call the gateway
+
+With the fake provider running, the gateway forwards OpenAI requests to it:
+
+```bash
+curl http://127.0.0.1:8700/v1/chat/completions \
+  -H "content-type: application/json" \
+  -d '{"model": "sim-large", "messages": [{"role": "user", "content": "hello"}]}'
+```
+
+Any OpenAI client works by changing its base URL:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8700/v1", api_key="unused")
+completion = client.chat.completions.create(
+    model="sim-large", messages=[{"role": "user", "content": "hello"}]
+)
+```
+
+Provider failures come back in the OpenAI error format: `400 upstream_rejected_request` when the provider refuses
+the request itself, `502 upstream_error` when it fails or cannot be reached, `504 upstream_timeout` when it does not
+answer in time. Responses carry an `x-request-id` header.
+
 ## Checks
 
 ```bash

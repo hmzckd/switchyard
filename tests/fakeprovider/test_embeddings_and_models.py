@@ -1,6 +1,6 @@
 import math
 
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 
 
 async def test_embeddings_are_deterministic_unit_vectors(fake: AsyncClient) -> None:

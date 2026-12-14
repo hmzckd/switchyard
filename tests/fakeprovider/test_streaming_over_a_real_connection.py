@@ -2,7 +2,7 @@ import asyncio
 import time
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -26,14 +26,14 @@ def slow_app() -> FastAPI:
     return create_app(settings)
 
 
-async def stats(client: httpx.AsyncClient) -> dict[str, int]:
+async def stats(client: httpx2.AsyncClient) -> dict[str, int]:
     response = await client.get("/_stats")
     result: dict[str, int] = response.json()
     return result
 
 
 async def test_stops_generating_when_the_client_disconnects(slow_app: FastAPI) -> None:
-    async with running_server(slow_app) as url, httpx.AsyncClient(base_url=url) as client:
+    async with running_server(slow_app) as url, httpx2.AsyncClient(base_url=url) as client:
         async with client.stream("POST", "/v1/chat/completions", json=CHAT) as response:
             lines = response.aiter_lines()
             for _ in range(10):
@@ -55,8 +55,8 @@ async def test_stops_generating_when_the_client_disconnects(slow_app: FastAPI) -
 async def test_cut_mode_breaks_the_connection_in_the_middle(slow_app: FastAPI) -> None:
     headers = {"x-fake-fail": "cut", "x-fake-fail-after-tokens": "3"}
     received: list[str] = []
-    async with running_server(slow_app) as url, httpx.AsyncClient(base_url=url) as client:
-        with pytest.raises(httpx.RemoteProtocolError):
+    async with running_server(slow_app) as url, httpx2.AsyncClient(base_url=url) as client:
+        with pytest.raises(httpx2.RemoteProtocolError):
             async with client.stream(
                 "POST", "/v1/chat/completions", json=CHAT, headers=headers
             ) as response:
@@ -71,7 +71,7 @@ async def test_cut_mode_breaks_the_connection_in_the_middle(slow_app: FastAPI) -
 
 async def test_first_token_delay_is_respected(fake_settings: FakeSettings) -> None:
     app = create_app(fake_settings.model_copy(update={"first_token_delay_ms": 300}))
-    async with running_server(app) as url, httpx.AsyncClient(base_url=url) as client:
+    async with running_server(app) as url, httpx2.AsyncClient(base_url=url) as client:
         started = time.perf_counter()
         async with client.stream("POST", "/v1/chat/completions", json=CHAT) as response:
             await anext(response.aiter_lines())

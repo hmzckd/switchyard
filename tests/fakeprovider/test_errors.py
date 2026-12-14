@@ -1,6 +1,6 @@
 import pytest
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 
 from fakeprovider.app import create_app
 from fakeprovider.config import FakeSettings

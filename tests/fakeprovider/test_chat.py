@@ -1,6 +1,6 @@
 from typing import Any
 
-from httpx import AsyncClient
+from httpx2 import AsyncClient
 
 from tests.support.sse import DONE, json_events, parse_events, streamed_text
 

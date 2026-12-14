@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.168",
+    "httpx2>=2.18",
     "pydantic-settings>=2.16",
     "uvicorn>=0.57",
 ]
@@ -16,8 +17,8 @@ fakeprovider = "fakeprovider.__main__:main"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29",
     "mypy>=2.4",
+    "openai>=3.69",
     "pytest>=9.2",
     "pytest-asyncio>=1.5",
     "ruff>=0.17",
