@@ -21,3 +21,7 @@ class UpstreamUnavailableError(UpstreamError):
 
 class UpstreamProtocolError(UpstreamError):
     pass
+
+
+class UpstreamStreamError(UpstreamError):
+    pass

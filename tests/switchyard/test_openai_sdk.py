@@ -39,3 +39,23 @@ async def test_the_official_client_understands_gateway_errors(sdk: openai.AsyncO
 
     assert caught.value.status_code == 502
     assert caught.value.code == "upstream_error"
+
+
+async def test_the_official_client_streams(sdk: openai.AsyncOpenAI) -> None:
+    stream = await sdk.chat.completions.create(
+        model="sim-large",
+        messages=[{"role": "user", "content": "where is the train"}],
+        stream=True,
+        stream_options={"include_usage": True},
+    )
+
+    text = ""
+    usage = None
+    async for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            text += chunk.choices[0].delta.content
+        if chunk.usage is not None:
+            usage = chunk.usage
+
+    assert len(text.split()) == 5
+    assert usage is not None and usage.completion_tokens == 5

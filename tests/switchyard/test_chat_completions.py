@@ -34,13 +34,6 @@ async def test_every_response_gets_its_own_request_id(client: AsyncClient) -> No
     assert first_id != second.headers["x-request-id"]
 
 
-async def test_streaming_is_refused_until_it_is_supported(client: AsyncClient) -> None:
-    response = await client.post("/v1/chat/completions", json={**CHAT, "stream": True})
-
-    assert response.status_code == 400
-    assert response.json()["error"]["param"] == "stream"
-
-
 @pytest.mark.parametrize(
     ("change", "param"),
     [

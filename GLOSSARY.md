@@ -14,3 +14,5 @@
 | **Fake provider** | A small OpenAI-compatible server in this repository whose speed, answer length and failures can be set. Tests, CI and load tests use it instead of a real model. |
 | **Upstream** | The provider a request is forwarded to, seen from the gateway. Upstream errors are the provider's failures, not the client's. |
 | **Request ID** | A unique id (`x-request-id`) the gateway gives every request. It is returned to the client, sent to the provider and written to the logs, so one request can be followed everywhere. |
+| **TTFT** | Time to first token: how long the client waits before the first visible piece of a streamed answer. It is what makes a chat feel fast or slow. |
+| **Commit point** | The moment the gateway sends the first byte of a streamed answer. Before it, a failure can still become a normal error response; after it, the status is already 200 and a failure can only be reported inside the stream. |

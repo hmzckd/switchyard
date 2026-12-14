@@ -4,34 +4,10 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from switchyard.errors import GatewayError, invalid_request
-from switchyard.providers.errors import (
-    UpstreamError,
-    UpstreamStatusError,
-    UpstreamTimeoutError,
-)
+from switchyard.errors import GatewayError, from_upstream, invalid_request
+from switchyard.providers.errors import UpstreamError
 
 logger = logging.getLogger(__name__)
-
-CLIENT_ERROR_STATUSES = {400, 413, 422}
-
-
-def from_upstream(error: UpstreamError) -> GatewayError:
-    provider = f"The provider '{error.provider}'"
-    if isinstance(error, UpstreamTimeoutError):
-        return GatewayError(
-            504, "server_error", "upstream_timeout", f"{provider} did not answer in time."
-        )
-    if isinstance(error, UpstreamStatusError) and error.status in CLIENT_ERROR_STATUSES:
-        return GatewayError(
-            400,
-            "invalid_request_error",
-            "upstream_rejected_request",
-            f"{provider} rejected the request: {error.message}",
-        )
-    return GatewayError(
-        502, "server_error", "upstream_error", f"{provider} failed: {error.message}"
-    )
 
 
 async def gateway_error_handler(request: Request, error: Exception) -> JSONResponse:

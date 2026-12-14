@@ -5,11 +5,12 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 
-from switchyard.api.errors import from_upstream
+from switchyard.errors import from_upstream
 from switchyard.providers.errors import (
     UpstreamError,
     UpstreamProtocolError,
     UpstreamStatusError,
+    UpstreamStreamError,
     UpstreamTimeoutError,
 )
 from switchyard.providers.openai_compat import OpenAICompatibleProvider
@@ -102,3 +103,41 @@ def test_maps_provider_failures_to_gateway_errors(
     mapped = from_upstream(error)
 
     assert (mapped.status, mapped.code) == (status, code)
+
+
+SSE_OK = (
+    b'data: {"choices": [{"delta": {"content": "hi"}}]}\n\n'
+    b'data: {"choices": [], "usage": {"prompt_tokens": 1}}\n\n'
+    b"data: [DONE]\n\n"
+)
+
+
+async def stream_all(provider: OpenAICompatibleProvider) -> list[dict[str, Any]]:
+    return [chunk async for chunk in provider.stream_chat_completion({"model": "m"}, "req-1")]
+
+
+async def test_streams_parsed_chunks_until_done() -> None:
+    seen: list[httpx2.Request] = []
+    chunks = await stream_all(provider_answering(200, SSE_OK, seen))
+
+    assert chunks == [
+        {"choices": [{"delta": {"content": "hi"}}]},
+        {"choices": [], "usage": {"prompt_tokens": 1}},
+    ]
+    assert seen[0].headers["x-request-id"] == "req-1"
+
+
+@pytest.mark.parametrize(
+    ("status", "content", "error"),
+    [
+        (500, b'{"error": {"message": "boom"}}', UpstreamStatusError),
+        (200, b'data: {"choices": []}\n\n', UpstreamStreamError),
+        (200, b'data: {"error": {"message": "overloaded"}}\n\n', UpstreamStreamError),
+        (200, b"data: not json\n\n", UpstreamProtocolError),
+    ],
+)
+async def test_stream_failures_raise_upstream_errors(
+    status: int, content: bytes, error: type[UpstreamError]
+) -> None:
+    with pytest.raises(error):
+        await stream_all(provider_answering(status, content, []))

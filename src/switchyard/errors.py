@@ -1,6 +1,8 @@
 from collections.abc import Mapping
 from typing import Any
 
+from switchyard.providers.errors import UpstreamError, UpstreamStatusError, UpstreamTimeoutError
+
 
 class GatewayError(Exception):
     def __init__(
@@ -33,3 +35,24 @@ class GatewayError(Exception):
 
 def invalid_request(message: str, param: str | None = None) -> GatewayError:
     return GatewayError(400, "invalid_request_error", "invalid_request", message, param)
+
+
+CLIENT_ERROR_STATUSES = {400, 413, 422}
+
+
+def from_upstream(error: UpstreamError) -> GatewayError:
+    provider = f"The provider '{error.provider}'"
+    if isinstance(error, UpstreamTimeoutError):
+        return GatewayError(
+            504, "server_error", "upstream_timeout", f"{provider} did not answer in time."
+        )
+    if isinstance(error, UpstreamStatusError) and error.status in CLIENT_ERROR_STATUSES:
+        return GatewayError(
+            400,
+            "invalid_request_error",
+            "upstream_rejected_request",
+            f"{provider} rejected the request: {error.message}",
+        )
+    return GatewayError(
+        502, "server_error", "upstream_error", f"{provider} failed: {error.message}"
+    )

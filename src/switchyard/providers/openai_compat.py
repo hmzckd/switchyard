@@ -1,14 +1,18 @@
 import asyncio
 import json
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import httpx2
 from pydantic import SecretStr, ValidationError
 
 from switchyard.openai.schemas import ChatCompletion
+from switchyard.openai.sse import DONE, sse_data
+from switchyard.providers.base import Chunk
 from switchyard.providers.errors import (
     UpstreamProtocolError,
     UpstreamStatusError,
+    UpstreamStreamError,
     UpstreamTimeoutError,
     UpstreamUnavailableError,
 )
@@ -35,11 +39,15 @@ class OpenAICompatibleProvider:
             headers["authorization"] = f"Bearer {self.api_key.get_secret_value()}"
         return headers
 
+    def url(self) -> str:
+        return f"{self.base_url}/chat/completions"
+
     async def chat_completion(self, body: dict[str, Any], request_id: str) -> ChatCompletion:
-        url = f"{self.base_url}/chat/completions"
         try:
             async with asyncio.timeout(self.total_timeout_seconds):
-                response = await self.client.post(url, json=body, headers=self.headers(request_id))
+                response = await self.client.post(
+                    self.url(), json=body, headers=self.headers(request_id)
+                )
         except (TimeoutError, httpx2.TimeoutException) as error:
             raise UpstreamTimeoutError(self.name, "no answer in time") from error
         except httpx2.TransportError as error:
@@ -51,6 +59,47 @@ class OpenAICompatibleProvider:
             return ChatCompletion.model_validate_json(response.content)
         except ValidationError as error:
             raise UpstreamProtocolError(self.name, "invalid answer") from error
+
+    async def stream_chat_completion(
+        self, body: dict[str, Any], request_id: str
+    ) -> AsyncGenerator[Chunk]:
+        request = self.client.build_request(
+            "POST", self.url(), json=body, headers=self.headers(request_id)
+        )
+        try:
+            response = await self.client.send(request, stream=True)
+        except httpx2.TimeoutException as error:
+            raise UpstreamTimeoutError(self.name, "no answer in time") from error
+        except httpx2.TransportError as error:
+            raise UpstreamUnavailableError(self.name, f"cannot connect ({error})") from error
+
+        try:
+            if response.status_code >= 400:
+                await response.aread()
+                raise UpstreamStatusError(self.name, response.status_code, error_message(response))
+            async for data in sse_data(response.aiter_lines()):
+                if data == DONE:
+                    return
+                yield self.parse_chunk(data)
+            raise UpstreamStreamError(self.name, "the stream ended without [DONE]")
+        except httpx2.TimeoutException as error:
+            raise UpstreamTimeoutError(self.name, "the stream stopped") from error
+        except httpx2.TransportError as error:
+            raise UpstreamStreamError(self.name, f"the connection broke ({error})") from error
+        finally:
+            await response.aclose()
+
+    def parse_chunk(self, data: str) -> Chunk:
+        try:
+            chunk = json.loads(data)
+        except json.JSONDecodeError as error:
+            raise UpstreamProtocolError(self.name, "invalid stream event") from error
+        if not isinstance(chunk, dict):
+            raise UpstreamProtocolError(self.name, "invalid stream event")
+        match chunk:
+            case {"error": {"message": str(message)}} | {"error": str(message)}:
+                raise UpstreamStreamError(self.name, message)
+        return chunk
 
 
 def error_message(response: httpx2.Response) -> str:

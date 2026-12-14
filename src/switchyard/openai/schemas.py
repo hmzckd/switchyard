@@ -29,6 +29,14 @@ class ChatCompletionRequest(BaseModel):
     def upstream_body(self) -> dict[str, Any]:
         return self.model_dump(exclude_unset=True)
 
+    def upstream_stream_body(self) -> dict[str, Any]:
+        body = self.upstream_body()
+        body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
+        return body
+
+    def wants_usage(self) -> bool:
+        return self.stream_options is not None and self.stream_options.include_usage
+
 
 class Usage(BaseModel):
     model_config = ConfigDict(extra="allow")

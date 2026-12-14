@@ -84,6 +84,27 @@ Provider failures come back in the OpenAI error format: `400 upstream_rejected_r
 the request itself, `502 upstream_error` when it fails or cannot be reached, `504 upstream_timeout` when it does not
 answer in time. Responses carry an `x-request-id` header.
 
+### Streaming
+
+With `"stream": true` the gateway relays the provider's server-sent events as they arrive:
+
+```bash
+curl -N http://127.0.0.1:8700/v1/chat/completions \
+  -H "content-type: application/json" \
+  -d '{"model": "sim-large", "messages": [{"role": "user", "content": "hello"}], "stream": true}'
+```
+
+- The gateway waits for the first visible token before it answers. A failure or timeout before that point is a normal
+  JSON error with a 4xx/5xx status; after it, the status is already 200, so a failure is sent as a final
+  `data: {"error": {...}}` event followed by `data: [DONE]`.
+- Four limits apply: connecting (`2 s`), the first token (`30 s`), the gap between two chunks (`15 s`) and the whole
+  request (`300 s`). Each one is a `SWITCHYARD_UPSTREAM_*_TIMEOUT_SECONDS` setting.
+- The gateway always asks the provider for token usage (`stream_options.include_usage`) so it can count tokens, and
+  passes the usage chunk on only to clients that asked for it.
+- When the client disconnects, the gateway closes the provider connection, so the model stops generating tokens
+  nobody will read.
+- Every stream is logged with its outcome, time to first token and token counts.
+
 ## Checks
 
 ```bash
