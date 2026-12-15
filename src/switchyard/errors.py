@@ -37,6 +37,16 @@ def invalid_request(message: str, param: str | None = None) -> GatewayError:
     return GatewayError(400, "invalid_request_error", "invalid_request", message, param)
 
 
+def model_not_found(name: str) -> GatewayError:
+    return GatewayError(
+        404,
+        "invalid_request_error",
+        "model_not_found",
+        f"The model '{name}' does not exist.",
+        "model",
+    )
+
+
 CLIENT_ERROR_STATUSES = {400, 413, 422}
 
 

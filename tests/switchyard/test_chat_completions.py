@@ -7,22 +7,62 @@ from httpx2 import ASGITransport, AsyncClient
 from switchyard.app import create_app
 from switchyard.config import Settings
 from switchyard.openai.schemas import ChatCompletion
+from switchyard.routing.router import Router
+from switchyard.streaming import StreamTimeouts
+from tests.support.catalog import fake_catalog
+from tests.support.recording import RecordingTransport
 
 CHAT: dict[str, Any] = {
-    "model": "sim-large",
+    "model": "cloud-sim",
     "messages": [{"role": "user", "content": "where is the train"}],
 }
 
 
 async def test_proxies_a_completion_unchanged(client: AsyncClient, fake: AsyncClient) -> None:
-    direct = await fake.post("/v1/chat/completions", json=CHAT)
+    direct = await fake.post("/v1/chat/completions", json={**CHAT, "model": "sim-large"})
     response = await client.post("/v1/chat/completions", json=CHAT)
 
     assert response.status_code == 200
     body = response.json()
     assert body["choices"] == direct.json()["choices"]
     assert body["usage"] == {"prompt_tokens": 4, "completion_tokens": 5, "total_tokens": 9}
-    assert response.headers["x-switchyard-provider"] == "default"
+    assert body["model"] == "sim-large"
+    assert response.headers["x-switchyard-provider"] == "fake"
+    assert response.headers["x-switchyard-model"] == "sim-large"
+
+
+async def test_sends_the_real_model_and_the_alias_defaults(
+    client: AsyncClient, upstream: RecordingTransport
+) -> None:
+    response = await client.post("/v1/chat/completions", json={**CHAT, "model": "chat-smart"})
+
+    assert response.status_code == 200
+    sent = upstream.last_body()
+    assert sent["model"] == "sim-small"
+    assert sent["reasoning_effort"] == "none"
+    assert sent["max_tokens"] == 64
+
+
+async def test_an_unknown_alias_is_a_404(client: AsyncClient, fake: AsyncClient) -> None:
+    response = await client.post("/v1/chat/completions", json={**CHAT, "model": "gpt-9"})
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "model_not_found"
+    assert (await fake.get("/_stats")).json()["chat_requests"] == 0
+
+
+async def test_more_tokens_than_the_alias_allows_is_a_400(
+    client: AsyncClient, fake: AsyncClient
+) -> None:
+    for stream in (False, True):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={**CHAT, "model": "chat-smart", "max_tokens": 65, "stream": stream},
+        )
+
+        assert response.status_code == 400
+        assert response.json()["error"]["param"] == "max_tokens"
+    assert (await fake.get("/_stats")).json()["chat_requests"] == 0
 
 
 async def test_every_response_gets_its_own_request_id(client: AsyncClient) -> None:
@@ -66,8 +106,10 @@ async def test_provider_failures_become_a_502(
     assert response.json()["error"]["code"] == "upstream_error"
 
 
-async def test_an_unknown_upstream_model_is_a_gateway_problem(client: AsyncClient) -> None:
-    response = await client.post("/v1/chat/completions", json={**CHAT, "model": "gpt-9"})
+async def test_an_alias_pointing_at_a_missing_model_is_a_gateway_problem(
+    client: AsyncClient,
+) -> None:
+    response = await client.post("/v1/chat/completions", json={**CHAT, "model": "broken"})
 
     assert response.status_code == 502
     assert "does not exist" in response.json()["error"]["message"]
@@ -83,18 +125,14 @@ async def test_a_provider_that_is_down_becomes_a_502(
     assert response.status_code == 502
 
 
-@pytest.fixture
-def impatient_settings() -> Settings:
-    return Settings(
-        _env_file=None, upstream_base_url="http://fake/v1", upstream_total_timeout_seconds=0.2
-    )
-
-
 async def test_a_provider_that_never_answers_becomes_a_504(
-    impatient_settings: Settings, fake_app: FastAPI, fake: AsyncClient
+    fake_app: FastAPI, fake: AsyncClient
 ) -> None:
     await fake.put("/_behavior", json={"fail": "hang"})
-    app = create_app(impatient_settings, upstream_transport=ASGITransport(app=fake_app))
+    settings = Settings(_env_file=None, upstream_total_timeout_seconds=0.2)
+    app = create_app(
+        settings, catalog=fake_catalog(), upstream_transport=ASGITransport(app=fake_app)
+    )
 
     async with (
         app.router.lifespan_context(app),
@@ -107,8 +145,7 @@ async def test_a_provider_that_never_answers_becomes_a_504(
 
 
 async def test_an_unreachable_provider_becomes_a_502() -> None:
-    settings = Settings(_env_file=None, upstream_base_url="http://127.0.0.1:1/v1")
-    app = create_app(settings)
+    app = create_app(Settings(_env_file=None), catalog=fake_catalog("http://127.0.0.1:1/v1"))
 
     async with (
         app.router.lifespan_context(app),
@@ -121,7 +158,7 @@ async def test_an_unreachable_provider_becomes_a_502() -> None:
 
 
 class BrokenProvider:
-    name = "broken"
+    name = "fake"
 
     async def chat_completion(self, body: dict[str, Any], request_id: str) -> ChatCompletion:
         raise RuntimeError("bug")
@@ -133,7 +170,8 @@ async def test_a_bug_becomes_a_500_in_the_openai_error_format(gateway_app: FastA
         gateway_app.router.lifespan_context(gateway_app),
         AsyncClient(transport=transport, base_url="http://gateway") as client,
     ):
-        gateway_app.state.provider = BrokenProvider()
+        providers: dict[str, Any] = {"fake": BrokenProvider()}
+        gateway_app.state.router = Router(fake_catalog(), providers, StreamTimeouts(30, 15, 300))
         response = await client.post("/v1/chat/completions", json=CHAT)
 
     assert response.status_code == 500

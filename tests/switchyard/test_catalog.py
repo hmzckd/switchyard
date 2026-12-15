@@ -1,0 +1,116 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from switchyard.routing.catalog import Catalog, CatalogError, expand_variables, load_catalog
+
+REPOSITORY_CATALOG = Path(__file__).parents[2] / "config" / "models.yaml"
+
+
+def write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "models.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_the_repository_catalog_has_the_documented_aliases() -> None:
+    catalog = load_catalog(REPOSITORY_CATALOG, environ={})
+
+    def chain(alias: str) -> list[str]:
+        return [f"{t.provider}/{t.model}" for t in catalog.aliases[alias].targets]
+
+    assert chain("chat-fast") == ["ollama/gemma3:4b"]
+    assert chain("chat-smart") == ["ollama/qwen3:8b", "ollama/gemma3:4b"]
+    assert chain("cloud-sim") == ["fake-cloud/sim-large", "ollama/gemma3:4b"]
+    assert chain("embed") == ["ollama/qwen3-embedding:0.6b"]
+    assert catalog.aliases["chat-smart"].targets[0].params == {"reasoning_effort": "none"}
+    assert catalog.aliases["embed"].kind == "embedding"
+    assert str(catalog.providers["ollama"].base_url) == "http://127.0.0.1:11434/v1"
+    assert catalog.providers["fake-cloud"].api_key is None
+
+
+def test_provider_addresses_come_from_the_environment() -> None:
+    catalog = load_catalog(
+        REPOSITORY_CATALOG,
+        environ={
+            "SWITCHYARD_OLLAMA_URL": "http://host.docker.internal:11434/v1",
+            "SWITCHYARD_FAKE_CLOUD_API_KEY": "secret",
+        },
+    )
+
+    assert str(catalog.providers["ollama"].base_url) == "http://host.docker.internal:11434/v1"
+    api_key = catalog.providers["fake-cloud"].api_key
+    assert api_key is not None and api_key.get_secret_value() == "secret"
+
+
+@pytest.mark.parametrize(
+    ("text", "environ", "expected"),
+    [
+        ("${HOST:-localhost}:1", {}, "localhost:1"),
+        ("${HOST:-localhost}:1", {"HOST": "gpu"}, "gpu:1"),
+        ("${HOST}/v1", {"HOST": "gpu"}, "gpu/v1"),
+        ("${EMPTY:-}", {}, ""),
+        ("no variables", {}, "no variables"),
+    ],
+)
+def test_expands_variables(text: str, environ: dict[str, str], expected: str) -> None:
+    assert expand_variables(text, environ) == expected
+
+
+def test_a_missing_variable_without_a_default_is_an_error() -> None:
+    with pytest.raises(CatalogError, match="OLLAMA_URL"):
+        expand_variables("${OLLAMA_URL}", {})
+
+
+def test_a_target_must_name_a_known_provider(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        """
+providers:
+  ollama:
+    base_url: http://127.0.0.1:11434/v1
+aliases:
+  chat-fast:
+    targets:
+      - provider: olama
+        model: gemma3:4b
+""",
+    )
+
+    with pytest.raises(CatalogError, match="olama"):
+        load_catalog(path, environ={})
+
+
+def test_a_typo_in_a_field_name_is_an_error() -> None:
+    with pytest.raises(ValidationError, match="first_token_timeout"):
+        Catalog.model_validate(
+            {
+                "providers": {"p": {"base_url": "http://p/v1", "first_token_timeout": 5}},
+                "aliases": {},
+            }
+        )
+
+
+def test_an_alias_needs_at_least_one_target() -> None:
+    with pytest.raises(ValidationError, match="targets"):
+        Catalog.model_validate(
+            {"providers": {"p": {"base_url": "http://p/v1"}}, "aliases": {"a": {"targets": []}}}
+        )
+
+
+def test_chat_aliases_get_a_default_max_tokens_cap() -> None:
+    catalog = Catalog.model_validate(
+        {
+            "providers": {"p": {"base_url": "http://p/v1"}},
+            "aliases": {"a": {"targets": [{"provider": "p", "model": "m"}]}},
+        }
+    )
+
+    assert catalog.aliases["a"].max_tokens == 1024
+    assert catalog.aliases["a"].kind == "chat"
+
+
+def test_a_missing_file_is_a_clear_error(tmp_path: Path) -> None:
+    with pytest.raises(CatalogError, match=r"models\.yaml"):
+        load_catalog(tmp_path / "models.yaml", environ={})

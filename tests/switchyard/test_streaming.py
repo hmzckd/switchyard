@@ -5,7 +5,7 @@ from httpx2 import AsyncClient
 from tests.support.sse import DONE, json_events, parse_events, streamed_text
 
 CHAT: dict[str, Any] = {
-    "model": "sim-large",
+    "model": "cloud-sim",
     "messages": [{"role": "user", "content": "where is the train"}],
 }
 
@@ -16,7 +16,7 @@ async def test_streams_the_same_answer_as_the_non_streaming_call(client: AsyncCl
 
     assert streamed.status_code == 200
     assert streamed.headers["content-type"].startswith("text/event-stream")
-    assert streamed.headers["x-switchyard-provider"] == "default"
+    assert streamed.headers["x-switchyard-provider"] == "fake"
     assert "x-request-id" in streamed.headers
     assert streamed_text(streamed.text) == whole.json()["choices"][0]["message"]["content"]
     assert parse_events(streamed.text)[-1] == DONE

@@ -1,0 +1,38 @@
+providers:
+  ollama:
+    base_url: ${SWITCHYARD_OLLAMA_URL:-http://127.0.0.1:11434/v1}
+    first_token_timeout_seconds: 180
+  fake-cloud:
+    base_url: ${SWITCHYARD_FAKE_CLOUD_URL:-http://127.0.0.1:8701/v1}
+    api_key: ${SWITCHYARD_FAKE_CLOUD_API_KEY:-}
+
+aliases:
+  chat-fast:
+    max_tokens: 1024
+    targets:
+      - provider: ollama
+        model: gemma3:4b
+
+  chat-smart:
+    max_tokens: 1024
+    targets:
+      - provider: ollama
+        model: qwen3:8b
+        params:
+          reasoning_effort: "none"
+      - provider: ollama
+        model: gemma3:4b
+
+  cloud-sim:
+    max_tokens: 1024
+    targets:
+      - provider: fake-cloud
+        model: sim-large
+      - provider: ollama
+        model: gemma3:4b
+
+  embed:
+    kind: embedding
+    targets:
+      - provider: ollama
+        model: qwen3-embedding:0.6b

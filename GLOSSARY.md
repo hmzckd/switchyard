@@ -16,3 +16,5 @@
 | **Request ID** | A unique id (`x-request-id`) the gateway gives every request. It is returned to the client, sent to the provider and written to the logs, so one request can be followed everywhere. |
 | **TTFT** | Time to first token: how long the client waits before the first visible piece of a streamed answer. It is what makes a chat feel fast or slow. |
 | **Commit point** | The moment the gateway sends the first byte of a streamed answer. Before it, a failure can still become a normal error response; after it, the status is already 200 and a failure can only be reported inside the stream. |
+| **Cold start** | The first request to a model that is not in GPU memory yet: the provider loads it from disk first, so the first token can take seconds to minutes instead of a fraction of a second. |
+| **Model catalog** | `config/models.yaml`: the providers the gateway knows, the aliases clients may use, and the targets behind each alias. |

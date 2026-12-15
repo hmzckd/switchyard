@@ -59,14 +59,40 @@ Its speed, answer length and failures are set with `FAKE_*` environment variable
 `POST /_chaos {"seconds": 30}` takes it down, `GET /_stats` counts generated tokens and cancelled streams, and
 `POST /_reset` restores the defaults.
 
+### Models and aliases
+
+Clients never name a provider's model. They name an **alias**, and `config/models.yaml` maps each alias to an
+ordered list of targets (a provider and one of its models):
+
+| Alias | Kind | Targets |
+|---|---|---|
+| `chat-fast` | chat | Ollama `gemma3:4b` |
+| `chat-smart` | chat | Ollama `qwen3:8b` (thinking off), then Ollama `gemma3:4b` |
+| `cloud-sim` | chat | fake provider `sim-large` (stands in for a cloud API), then Ollama `gemma3:4b` |
+| `embed` | embedding | Ollama `qwen3-embedding:0.6b` |
+
+For now the first target serves every request; the later targets are used by fallback (coming in a later step).
+Each target may add default request fields (`params`, for example `reasoning_effort: "none"`), which the client can
+override. Each chat alias has a `max_tokens` cap (1024): a request without `max_tokens` gets the cap, and a request
+above it is refused with `400`. Provider addresses and keys come from environment variables
+(`SWITCHYARD_OLLAMA_URL`, `SWITCHYARD_FAKE_CLOUD_URL`, `SWITCHYARD_FAKE_CLOUD_API_KEY`) with local defaults, so the
+same file works on a laptop, in Docker and on a remote GPU machine.
+
+Loading a model into GPU memory can take minutes on a cold machine, so a provider can wait longer for the first
+token than the default 30 s: Ollama is allowed `180 s` (`first_token_timeout_seconds`).
+
 ### Call the gateway
 
-With the fake provider running, the gateway forwards OpenAI requests to it:
+With Ollama and the fake provider running:
 
 ```bash
+curl http://127.0.0.1:8700/v1/models
 curl http://127.0.0.1:8700/v1/chat/completions \
   -H "content-type: application/json" \
-  -d '{"model": "sim-large", "messages": [{"role": "user", "content": "hello"}]}'
+  -d '{"model": "chat-fast", "messages": [{"role": "user", "content": "hello"}]}'
+curl http://127.0.0.1:8700/v1/embeddings \
+  -H "content-type: application/json" \
+  -d '{"model": "embed", "input": "hello"}'
 ```
 
 Any OpenAI client works by changing its base URL:
@@ -76,13 +102,14 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://127.0.0.1:8700/v1", api_key="unused")
 completion = client.chat.completions.create(
-    model="sim-large", messages=[{"role": "user", "content": "hello"}]
+    model="chat-fast", messages=[{"role": "user", "content": "hello"}]
 )
 ```
 
-Provider failures come back in the OpenAI error format: `400 upstream_rejected_request` when the provider refuses
-the request itself, `502 upstream_error` when it fails or cannot be reached, `504 upstream_timeout` when it does not
-answer in time. Responses carry an `x-request-id` header.
+An unknown alias is `404 model_not_found`. Provider failures come back in the OpenAI error format:
+`400 upstream_rejected_request` when the provider refuses the request itself, `502 upstream_error` when it fails or
+cannot be reached, `504 upstream_timeout` when it does not answer in time. Responses carry `x-request-id`,
+`x-switchyard-provider` and `x-switchyard-model` headers.
 
 ### Streaming
 
@@ -91,14 +118,15 @@ With `"stream": true` the gateway relays the provider's server-sent events as th
 ```bash
 curl -N http://127.0.0.1:8700/v1/chat/completions \
   -H "content-type: application/json" \
-  -d '{"model": "sim-large", "messages": [{"role": "user", "content": "hello"}], "stream": true}'
+  -d '{"model": "chat-fast", "messages": [{"role": "user", "content": "hello"}], "stream": true}'
 ```
 
 - The gateway waits for the first visible token before it answers. A failure or timeout before that point is a normal
   JSON error with a 4xx/5xx status; after it, the status is already 200, so a failure is sent as a final
   `data: {"error": {...}}` event followed by `data: [DONE]`.
 - Four limits apply: connecting (`2 s`), the first token (`30 s`), the gap between two chunks (`15 s`) and the whole
-  request (`300 s`). Each one is a `SWITCHYARD_UPSTREAM_*_TIMEOUT_SECONDS` setting.
+  request (`300 s`). Each one is a `SWITCHYARD_UPSTREAM_*_TIMEOUT_SECONDS` setting; a provider can override the
+  first-token limit.
 - The gateway always asks the provider for token usage (`stream_options.include_usage`) so it can count tokens, and
   passes the usage chunk on only to clients that asked for it.
 - When the client disconnects, the gateway closes the provider connection, so the model stops generating tokens

@@ -2,18 +2,12 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from switchyard.config import Settings
-from switchyard.providers.base import Provider
+from switchyard.routing.router import Router
 
 
-def get_provider(request: Request) -> Provider:
-    provider: Provider = request.app.state.provider
-    return provider
-
-
-def get_settings(request: Request) -> Settings:
-    settings: Settings = request.app.state.settings
-    return settings
+def get_router(request: Request) -> Router:
+    router: Router = request.app.state.router
+    return router
 
 
 def get_request_id(request: Request) -> str:
@@ -21,6 +15,5 @@ def get_request_id(request: Request) -> str:
     return request_id
 
 
-ProviderDep = Annotated[Provider, Depends(get_provider)]
-SettingsDep = Annotated[Settings, Depends(get_settings)]
+RouterDep = Annotated[Router, Depends(get_router)]
 RequestIdDep = Annotated[str, Depends(get_request_id)]

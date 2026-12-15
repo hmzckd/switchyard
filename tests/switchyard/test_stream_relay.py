@@ -53,7 +53,7 @@ class Upstream:
 
 def relay_for(upstream: Upstream, wants_usage: bool = False, **timeouts: float) -> StreamRelay:
     limits = StreamTimeouts(**{**TIMEOUTS.__dict__, **timeouts})
-    return StreamRelay("p", upstream.stream(), limits, wants_usage, "req-1")
+    return StreamRelay("p", upstream.stream(), limits, wants_usage, "req-1", "a", "p/m")
 
 
 async def collect(relay: StreamRelay) -> list[str]:

@@ -1,7 +1,11 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from switchyard.config import Settings
+from switchyard.app import create_app
+from switchyard.config import Settings, environment
+from switchyard.routing.catalog import CatalogError
 
 
 def test_defaults_match_the_documented_local_setup() -> None:
@@ -37,3 +41,27 @@ def test_invalid_values_stop_the_app_from_starting(
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_the_model_catalog_is_read_from_the_config_folder() -> None:
+    assert Settings(_env_file=None).models_file == Path("config/models.yaml")
+
+
+def test_the_environment_includes_the_env_file_but_real_variables_win(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("SWITCHYARD_OLLAMA_URL=http://from-file/v1\nONLY_IN_FILE=yes\n")
+    monkeypatch.setenv("SWITCHYARD_OLLAMA_URL", "http://from-shell/v1")
+
+    environ = environment(str(env_file))
+
+    assert environ["SWITCHYARD_OLLAMA_URL"] == "http://from-shell/v1"
+    assert environ["ONLY_IN_FILE"] == "yes"
+
+
+def test_a_broken_model_catalog_stops_the_app_from_starting(tmp_path: Path) -> None:
+    settings = Settings(_env_file=None, models_file=tmp_path / "models.yaml")
+
+    with pytest.raises(CatalogError, match=r"models\.yaml"):
+        create_app(settings)

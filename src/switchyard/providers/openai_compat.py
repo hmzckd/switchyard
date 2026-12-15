@@ -6,7 +6,7 @@ from typing import Any
 import httpx2
 from pydantic import SecretStr, ValidationError
 
-from switchyard.openai.schemas import ChatCompletion
+from switchyard.openai.schemas import ChatCompletion, EmbeddingResponse
 from switchyard.openai.sse import DONE, sse_data
 from switchyard.providers.base import Chunk
 from switchyard.providers.errors import (
@@ -39,14 +39,14 @@ class OpenAICompatibleProvider:
             headers["authorization"] = f"Bearer {self.api_key.get_secret_value()}"
         return headers
 
-    def url(self) -> str:
-        return f"{self.base_url}/chat/completions"
+    def url(self, path: str) -> str:
+        return f"{self.base_url}/{path}"
 
-    async def chat_completion(self, body: dict[str, Any], request_id: str) -> ChatCompletion:
+    async def post(self, path: str, body: dict[str, Any], request_id: str) -> httpx2.Response:
         try:
             async with asyncio.timeout(self.total_timeout_seconds):
                 response = await self.client.post(
-                    self.url(), json=body, headers=self.headers(request_id)
+                    self.url(path), json=body, headers=self.headers(request_id)
                 )
         except (TimeoutError, httpx2.TimeoutException) as error:
             raise UpstreamTimeoutError(self.name, "no answer in time") from error
@@ -55,8 +55,19 @@ class OpenAICompatibleProvider:
 
         if response.status_code >= 400:
             raise UpstreamStatusError(self.name, response.status_code, error_message(response))
+        return response
+
+    async def chat_completion(self, body: dict[str, Any], request_id: str) -> ChatCompletion:
+        response = await self.post("chat/completions", body, request_id)
         try:
             return ChatCompletion.model_validate_json(response.content)
+        except ValidationError as error:
+            raise UpstreamProtocolError(self.name, "invalid answer") from error
+
+    async def embeddings(self, body: dict[str, Any], request_id: str) -> EmbeddingResponse:
+        response = await self.post("embeddings", body, request_id)
+        try:
+            return EmbeddingResponse.model_validate_json(response.content)
         except ValidationError as error:
             raise UpstreamProtocolError(self.name, "invalid answer") from error
 
@@ -64,7 +75,7 @@ class OpenAICompatibleProvider:
         self, body: dict[str, Any], request_id: str
     ) -> AsyncGenerator[Chunk]:
         request = self.client.build_request(
-            "POST", self.url(), json=body, headers=self.headers(request_id)
+            "POST", self.url("chat/completions"), json=body, headers=self.headers(request_id)
         )
         try:
             response = await self.client.send(request, stream=True)

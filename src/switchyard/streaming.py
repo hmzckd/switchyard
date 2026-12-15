@@ -48,6 +48,8 @@ class StreamRelay:
         timeouts: StreamTimeouts,
         client_wants_usage: bool,
         request_id: str,
+        alias: str,
+        target: str,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.provider = provider
@@ -55,6 +57,8 @@ class StreamRelay:
         self.timeouts = timeouts
         self.client_wants_usage = client_wants_usage
         self.request_id = request_id
+        self.alias = alias
+        self.target = target
         self.clock = clock
         self.started = clock()
         self.buffered: list[Chunk] = []
@@ -129,11 +133,14 @@ class StreamRelay:
         usage = self.outcome.usage
         ttft = self.outcome.ttft_seconds
         logger.info(
-            "stream %s ttft_ms=%s prompt_tokens=%s completion_tokens=%s error=%s request_id=%s",
+            "stream %s ttft_ms=%s prompt_tokens=%s completion_tokens=%s error=%s "
+            "alias=%s target=%s request_id=%s",
             self.outcome.status,
             None if ttft is None else round(ttft * 1000),
             None if usage is None else usage.prompt_tokens,
             None if usage is None else usage.completion_tokens,
             self.outcome.error_code,
+            self.alias,
+            self.target,
             self.request_id,
         )

@@ -12,12 +12,13 @@ from fakeprovider.app import create_app as create_fake_app
 from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
 from switchyard.config import Settings
+from tests.support.catalog import fake_catalog
 from tests.support.polling import eventually
 from tests.support.servers import running_server
 from tests.support.sse import DONE, json_events, parse_events
 
 CHAT: dict[str, Any] = {
-    "model": "sim-large",
+    "model": "cloud-sim",
     "messages": [{"role": "user", "content": "hello"}],
     "stream": True,
 }
@@ -25,7 +26,9 @@ CHAT: dict[str, Any] = {
 
 @asynccontextmanager
 async def fake_and_gateway(
-    first_token_delay_ms: float = 0, **gateway_settings: Any
+    first_token_delay_ms: float = 0,
+    fake_provider: dict[str, Any] | None = None,
+    **gateway_settings: Any,
 ) -> AsyncIterator[tuple[httpx2.AsyncClient, httpx2.AsyncClient]]:
     fake_settings = FakeSettings(
         _env_file=None,
@@ -34,9 +37,10 @@ async def fake_and_gateway(
         completion_tokens=200,
     )
     async with running_server(create_fake_app(fake_settings)) as fake_url:
-        settings = Settings(_env_file=None, upstream_base_url=f"{fake_url}/v1", **gateway_settings)
+        settings = Settings(_env_file=None, **gateway_settings)
+        catalog = fake_catalog(f"{fake_url}/v1", **(fake_provider or {}))
         async with (
-            running_server(create_app(settings)) as gateway_url,
+            running_server(create_app(settings, catalog=catalog)) as gateway_url,
             httpx2.AsyncClient(base_url=fake_url) as fake,
             httpx2.AsyncClient(base_url=gateway_url) as gateway,
         ):
@@ -98,7 +102,7 @@ async def test_the_official_client_raises_on_a_mid_stream_error() -> None:
             base_url=str(gateway.base_url.join("/v1")), api_key="not-checked-yet", max_retries=0
         ) as sdk:
             stream = await sdk.chat.completions.create(
-                model="sim-large", messages=[{"role": "user", "content": "hi"}], stream=True
+                model="cloud-sim", messages=[{"role": "user", "content": "hi"}], stream=True
             )
             with pytest.raises(openai.APIError) as caught:
                 async for _ in stream:
@@ -109,7 +113,7 @@ async def test_the_official_client_raises_on_a_mid_stream_error() -> None:
 
 async def test_no_first_token_in_time_is_a_504_not_a_stream() -> None:
     async with fake_and_gateway(
-        first_token_delay_ms=1000, upstream_first_token_timeout_seconds=0.2
+        first_token_delay_ms=1000, fake_provider={"first_token_timeout_seconds": 0.2}
     ) as (fake, gateway):
         response = await gateway.post("/v1/chat/completions", json=CHAT)
         stats = await fake_stats(fake)
@@ -132,3 +136,4 @@ async def test_logs_the_time_to_first_token(caplog: pytest.LogCaptureFixture) ->
     assert status == "completed"
     assert isinstance(ttft_ms, int) and ttft_ms >= 200
     assert (prompt_tokens, completion_tokens) == (1, 200)
+    assert args[5:7] == ("cloud-sim", "fake/sim-large")
