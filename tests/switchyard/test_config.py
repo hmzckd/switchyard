@@ -6,10 +6,11 @@ from pydantic import ValidationError
 from switchyard.app import create_app
 from switchyard.config import Settings, environment
 from switchyard.routing.catalog import CatalogError
+from tests.support.keys import ADMIN_KEY, make_settings
 
 
 def test_defaults_match_the_documented_local_setup() -> None:
-    settings = Settings(_env_file=None)
+    settings = make_settings()
 
     assert settings.host == "127.0.0.1"
     assert settings.port == 8700
@@ -19,6 +20,7 @@ def test_defaults_match_the_documented_local_setup() -> None:
 def test_environment_variables_override_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SWITCHYARD_PORT", "9000")
     monkeypatch.setenv("SWITCHYARD_LOG_LEVEL", "debug")
+    monkeypatch.setenv("SWITCHYARD_ADMIN_KEY", ADMIN_KEY)
 
     settings = Settings(_env_file=None)
 
@@ -40,11 +42,23 @@ def test_invalid_values_stop_the_app_from_starting(
     monkeypatch.setenv(name, value)
 
     with pytest.raises(ValidationError):
+        make_settings()
+
+
+@pytest.mark.parametrize("admin_key", [None, "short"])
+def test_the_app_does_not_start_without_a_long_admin_key(
+    monkeypatch: pytest.MonkeyPatch, admin_key: str | None
+) -> None:
+    monkeypatch.delenv("SWITCHYARD_ADMIN_KEY", raising=False)
+    if admin_key is not None:
+        monkeypatch.setenv("SWITCHYARD_ADMIN_KEY", admin_key)
+
+    with pytest.raises(ValidationError, match="admin_key"):
         Settings(_env_file=None)
 
 
 def test_the_model_catalog_is_read_from_the_config_folder() -> None:
-    assert Settings(_env_file=None).models_file == Path("config/models.yaml")
+    assert make_settings().models_file == Path("config/models.yaml")
 
 
 def test_the_environment_includes_the_env_file_but_real_variables_win(
@@ -61,7 +75,7 @@ def test_the_environment_includes_the_env_file_but_real_variables_win(
 
 
 def test_a_broken_model_catalog_stops_the_app_from_starting(tmp_path: Path) -> None:
-    settings = Settings(_env_file=None, models_file=tmp_path / "models.yaml")
+    settings = make_settings(models_file=tmp_path / "models.yaml")
 
     with pytest.raises(CatalogError, match=r"models\.yaml"):
         create_app(settings)

@@ -11,8 +11,8 @@ import pytest
 from fakeprovider.app import create_app as create_fake_app
 from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
-from switchyard.config import Settings
 from tests.support.catalog import fake_catalog
+from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.polling import eventually
 from tests.support.servers import running_server
 from tests.support.sse import DONE, json_events, parse_events
@@ -37,12 +37,13 @@ async def fake_and_gateway(
         completion_tokens=200,
     )
     async with running_server(create_fake_app(fake_settings)) as fake_url:
-        settings = Settings(_env_file=None, **gateway_settings)
+        settings = make_settings(**gateway_settings)
         catalog = fake_catalog(f"{fake_url}/v1", **(fake_provider or {}))
+        gateway_app = create_app(settings, catalog=catalog, keys=StaticKeys())
         async with (
-            running_server(create_app(settings, catalog=catalog)) as gateway_url,
+            running_server(gateway_app) as gateway_url,
             httpx2.AsyncClient(base_url=fake_url) as fake,
-            httpx2.AsyncClient(base_url=gateway_url) as gateway,
+            httpx2.AsyncClient(base_url=gateway_url, headers=auth()) as gateway,
         ):
             yield fake, gateway
 
@@ -99,7 +100,7 @@ async def test_the_official_client_raises_on_a_mid_stream_error() -> None:
     async with fake_and_gateway() as (fake, gateway):
         await fake.put("/_behavior", json={"fail": "cut", "fail_after_tokens": 5})
         async with openai.AsyncOpenAI(
-            base_url=str(gateway.base_url.join("/v1")), api_key="not-checked-yet", max_retries=0
+            base_url=str(gateway.base_url.join("/v1")), api_key=TEST_KEY, max_retries=0
         ) as sdk:
             stream = await sdk.chat.completions.create(
                 model="cloud-sim", messages=[{"role": "user", "content": "hi"}], stream=True

@@ -1,9 +1,9 @@
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from switchyard.errors import invalid_request, model_not_found
+from switchyard.errors import invalid_request, model_not_allowed, model_not_found
 from switchyard.openai.schemas import ChatCompletionRequest, EmbeddingRequest
 from switchyard.providers.base import Provider
 from switchyard.routing.catalog import Catalog, Kind, ProviderConfig, Target
@@ -78,13 +78,15 @@ class Router:
         }
         self.created = int(time.time())
 
-    def aliases(self) -> list[str]:
-        return list(self.catalog.aliases)
+    def aliases(self, allowed: Collection[str] | None = None) -> list[str]:
+        return [name for name in self.catalog.aliases if allowed is None or name in allowed]
 
-    def route(self, name: str, kind: Kind) -> Route:
+    def route(self, name: str, kind: Kind, allowed: Collection[str]) -> Route:
         alias = self.catalog.aliases.get(name)
         if alias is None:
             raise model_not_found(name)
+        if name not in allowed:
+            raise model_not_allowed(name)
         if alias.kind != kind:
             raise invalid_request(f"The model '{name}' is {WHERE_TO_USE[alias.kind]}.", "model")
         target = alias.targets[0]

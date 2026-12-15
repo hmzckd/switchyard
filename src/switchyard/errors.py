@@ -37,6 +37,30 @@ def invalid_request(message: str, param: str | None = None) -> GatewayError:
     return GatewayError(400, "invalid_request_error", "invalid_request", message, param)
 
 
+def invalid_api_key(message: str) -> GatewayError:
+    return GatewayError(
+        401,
+        "invalid_request_error",
+        "invalid_api_key",
+        message,
+        headers={"www-authenticate": "Bearer"},
+    )
+
+
+def model_not_allowed(name: str) -> GatewayError:
+    return GatewayError(
+        403,
+        "invalid_request_error",
+        "model_not_allowed",
+        f"This API key may not use the model '{name}'.",
+        "model",
+    )
+
+
+def not_found(message: str) -> GatewayError:
+    return GatewayError(404, "invalid_request_error", "not_found", message)
+
+
 def model_not_found(name: str) -> GatewayError:
     return GatewayError(
         404,

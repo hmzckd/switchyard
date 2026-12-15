@@ -16,8 +16,8 @@ drives the tests, CI and load tests.
 |---|---|
 | Language | Python 3.14, uv |
 | Web | FastAPI, Pydantic, uvicorn |
-| Data | PostgreSQL 18 with pgvector, Redis 8 |
-| Quality | pytest, ruff, mypy (strict) |
+| Data | PostgreSQL 18 with pgvector, SQLAlchemy (async), Alembic, Redis 8 |
+| Quality | pytest, Testcontainers, ruff, mypy (strict) |
 
 ## Run locally
 
@@ -28,14 +28,22 @@ drives the tests, CI and load tests.
    docker compose up -d
    ```
 
-3. Install the dependencies and start the gateway:
+3. Create a `.env` file and set your own admin key (at least 16 characters; the gateway refuses to start
+   without one):
+
+   ```bash
+   cp .env.example .env
+   ```
+
+4. Install the dependencies, create the tables and start the gateway:
 
    ```bash
    uv sync
+   uv run alembic upgrade head
    uv run switchyard
    ```
 
-4. Check it:
+5. Check it:
 
    ```bash
    curl http://127.0.0.1:8700/health
@@ -81,26 +89,62 @@ same file works on a laptop, in Docker and on a remote GPU machine.
 Loading a model into GPU memory can take minutes on a cold machine, so a provider can wait longer for the first
 token than the default 30 s: Ollama is allowed `180 s` (`first_token_timeout_seconds`).
 
-### Call the gateway
+### Virtual keys
 
-With Ollama and the fake provider running:
+Every `/v1` request needs a virtual key (`Authorization: Bearer sk-sy-...`). Keys are managed under `/admin` with
+the admin key from `SWITCHYARD_ADMIN_KEY`:
 
 ```bash
-curl http://127.0.0.1:8700/v1/models
+curl http://127.0.0.1:8700/admin/keys \
+  -H "authorization: Bearer $SWITCHYARD_ADMIN_KEY" \
+  -H "content-type: application/json" \
+  -d '{"name": "mobile app", "allowed_aliases": ["chat-fast", "embed"]}'
+```
+
+| Endpoint | What it does |
+|---|---|
+| `POST /admin/keys` | Creates a key. The response is the only time the full key is shown. |
+| `GET /admin/keys` | Lists the keys with their visible prefix (`sk-sy-AbCd`), never the key itself. |
+| `PATCH /admin/keys/{id}` | Changes the name, the allowed aliases or the limits. |
+| `POST /admin/keys/{id}/revoke` | Revokes a key. Revoking twice keeps the first time. |
+
+- A key is 32 random bytes written in base62 after the `sk-sy-` prefix. The database stores only its SHA-256 hash,
+  so a leaked database does not leak usable keys.
+- A key may use only its `allowed_aliases`: other aliases are `403 model_not_allowed`, and `/v1/models` lists only
+  the allowed ones. A missing, unknown or revoked key is `401 invalid_api_key`.
+- Each key also stores a requests-per-minute limit (default 60), a daily token budget (200,000) and a limit on open
+  streams (4). They are enforced in a later step.
+- The gateway keeps a found key in memory for `SWITCHYARD_KEY_CACHE_SECONDS` (10 s) so that a request does not
+  need a database query. A change made through this instance takes effect at once; other instances see it within
+  10 s.
+
+Database tables are created and changed only by Alembic migrations in `migrations/`
+(`uv run alembic upgrade head`).
+
+### Call the gateway
+
+With Ollama and the fake provider running, and a key in `SWITCHYARD_KEY`:
+
+```bash
+curl http://127.0.0.1:8700/v1/models -H "authorization: Bearer $SWITCHYARD_KEY"
 curl http://127.0.0.1:8700/v1/chat/completions \
+  -H "authorization: Bearer $SWITCHYARD_KEY" \
   -H "content-type: application/json" \
   -d '{"model": "chat-fast", "messages": [{"role": "user", "content": "hello"}]}'
 curl http://127.0.0.1:8700/v1/embeddings \
+  -H "authorization: Bearer $SWITCHYARD_KEY" \
   -H "content-type: application/json" \
   -d '{"model": "embed", "input": "hello"}'
 ```
 
-Any OpenAI client works by changing its base URL:
+Any OpenAI client works by changing its base URL and key:
 
 ```python
+import os
+
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:8700/v1", api_key="unused")
+client = OpenAI(base_url="http://127.0.0.1:8700/v1", api_key=os.environ["SWITCHYARD_KEY"])
 completion = client.chat.completions.create(
     model="chat-fast", messages=[{"role": "user", "content": "hello"}]
 )
@@ -117,6 +161,7 @@ With `"stream": true` the gateway relays the provider's server-sent events as th
 
 ```bash
 curl -N http://127.0.0.1:8700/v1/chat/completions \
+  -H "authorization: Bearer $SWITCHYARD_KEY" \
   -H "content-type: application/json" \
   -d '{"model": "chat-fast", "messages": [{"role": "user", "content": "hello"}], "stream": true}'
 ```
@@ -141,6 +186,8 @@ uv run ruff format --check
 uv run mypy
 uv run pytest
 ```
+
+The database tests start PostgreSQL in Docker with Testcontainers, so Docker must be running.
 
 ## Documentation
 

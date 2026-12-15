@@ -5,11 +5,11 @@ from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
 from switchyard.app import create_app
-from switchyard.config import Settings
 from switchyard.openai.schemas import ChatCompletion
 from switchyard.routing.router import Router
 from switchyard.streaming import StreamTimeouts
 from tests.support.catalog import fake_catalog
+from tests.support.keys import StaticKeys, auth, make_settings
 from tests.support.recording import RecordingTransport
 
 CHAT: dict[str, Any] = {
@@ -129,14 +129,18 @@ async def test_a_provider_that_never_answers_becomes_a_504(
     fake_app: FastAPI, fake: AsyncClient
 ) -> None:
     await fake.put("/_behavior", json={"fail": "hang"})
-    settings = Settings(_env_file=None, upstream_total_timeout_seconds=0.2)
     app = create_app(
-        settings, catalog=fake_catalog(), upstream_transport=ASGITransport(app=fake_app)
+        make_settings(upstream_total_timeout_seconds=0.2),
+        catalog=fake_catalog(),
+        upstream_transport=ASGITransport(app=fake_app),
+        keys=StaticKeys(),
     )
 
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://gateway") as client,
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://gateway", headers=auth()
+        ) as client,
     ):
         response = await client.post("/v1/chat/completions", json=CHAT)
 
@@ -145,11 +149,15 @@ async def test_a_provider_that_never_answers_becomes_a_504(
 
 
 async def test_an_unreachable_provider_becomes_a_502() -> None:
-    app = create_app(Settings(_env_file=None), catalog=fake_catalog("http://127.0.0.1:1/v1"))
+    app = create_app(
+        make_settings(), catalog=fake_catalog("http://127.0.0.1:1/v1"), keys=StaticKeys()
+    )
 
     async with (
         app.router.lifespan_context(app),
-        AsyncClient(transport=ASGITransport(app=app), base_url="http://gateway") as client,
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://gateway", headers=auth()
+        ) as client,
     ):
         response = await client.post("/v1/chat/completions", json=CHAT)
 
@@ -168,7 +176,7 @@ async def test_a_bug_becomes_a_500_in_the_openai_error_format(gateway_app: FastA
     transport = ASGITransport(app=gateway_app, raise_app_exceptions=False)
     async with (
         gateway_app.router.lifespan_context(gateway_app),
-        AsyncClient(transport=transport, base_url="http://gateway") as client,
+        AsyncClient(transport=transport, base_url="http://gateway", headers=auth()) as client,
     ):
         providers: dict[str, Any] = {"fake": BrokenProvider()}
         gateway_app.state.router = Router(fake_catalog(), providers, StreamTimeouts(30, 15, 300))

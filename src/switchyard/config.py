@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import dotenv_values
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = ".env"
@@ -11,12 +11,19 @@ ENV_FILE = ".env"
 LogLevel = Literal["debug", "info", "warning", "error"]
 
 
-class Settings(BaseSettings):
+class DatabaseSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="SWITCHYARD_", env_file=ENV_FILE, extra="ignore")
 
+    database_url: str = "postgresql+psycopg://switchyard:switchyard@127.0.0.1:5450/switchyard"
+
+
+class Settings(DatabaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(default=8700, ge=1, le=65535)
     log_level: LogLevel = "info"
+
+    admin_key: SecretStr = Field(min_length=16)
+    key_cache_seconds: float = Field(default=10.0, ge=0)
 
     models_file: Path = Path("config/models.yaml")
     upstream_connect_timeout_seconds: float = Field(default=2.0, gt=0)

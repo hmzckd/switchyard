@@ -5,10 +5,14 @@ import httpx2
 from fastapi import FastAPI
 
 from switchyard import __version__
-from switchyard.api import chat, embeddings, health, models
+from switchyard.api import admin, chat, embeddings, health, models
 from switchyard.api.errors import register_error_handlers
 from switchyard.api.request_id import RequestIdMiddleware
 from switchyard.config import Settings, environment
+from switchyard.db.session import create_engine, session_factory
+from switchyard.keys.cache import KeyCache
+from switchyard.keys.records import KeyLookup
+from switchyard.keys.store import KeyStore
 from switchyard.providers.base import Provider
 from switchyard.providers.openai_compat import OpenAICompatibleProvider
 from switchyard.routing.catalog import Catalog, load_catalog
@@ -51,18 +55,26 @@ def create_app(
     settings: Settings,
     catalog: Catalog | None = None,
     upstream_transport: httpx2.AsyncBaseTransport | None = None,
+    keys: KeyLookup | None = None,
 ) -> FastAPI:
     models_catalog = catalog or load_catalog(settings.models_file, environment())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with httpx2.AsyncClient(
-            transport=upstream_transport,
-            timeout=upstream_timeout(settings),
-            limits=UPSTREAM_LIMITS,
-        ) as client:
-            app.state.router = build_router(models_catalog, settings, client)
-            yield
+        engine = create_engine(settings.database_url)
+        store = KeyStore(session_factory(engine))
+        app.state.key_store = store
+        app.state.keys = KeyCache(keys or store, settings.key_cache_seconds)
+        try:
+            async with httpx2.AsyncClient(
+                transport=upstream_transport,
+                timeout=upstream_timeout(settings),
+                limits=UPSTREAM_LIMITS,
+            ) as client:
+                app.state.router = build_router(models_catalog, settings, client)
+                yield
+        finally:
+            await engine.dispose()
 
     app = FastAPI(title="Switchyard", version=__version__, lifespan=lifespan)
     app.state.settings = settings
@@ -72,4 +84,5 @@ def create_app(
     app.include_router(chat.router)
     app.include_router(embeddings.router)
     app.include_router(models.router)
+    app.include_router(admin.router)
     return app

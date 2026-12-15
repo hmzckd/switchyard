@@ -5,11 +5,14 @@ description = "An OpenAI-compatible LLM gateway with per-key token budgets, fall
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.168",
     "httpx2>=2.18",
+    "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16",
     "python-dotenv>=1.2.4",
     "pyyaml>=6.0.5",
+    "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn>=0.57",
 ]
 
@@ -24,6 +27,7 @@ dev = [
     "pytest>=9.2",
     "pytest-asyncio>=1.5",
     "ruff>=0.17",
+    "testcontainers[postgres]>=4.15.0",
     "types-pyyaml>=6.0.12.20261206",
 ]
 

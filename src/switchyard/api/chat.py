@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
+from switchyard.api.auth import CallerDep
 from switchyard.api.dependencies import RequestIdDep, RouterDep
 from switchyard.openai.schemas import ChatCompletionRequest
 from switchyard.streaming import StreamRelay
@@ -11,9 +12,9 @@ router = APIRouter()
 
 @router.post("/v1/chat/completions")
 async def chat_completions(
-    body: ChatCompletionRequest, routes: RouterDep, request_id: RequestIdDep
+    body: ChatCompletionRequest, caller: CallerDep, routes: RouterDep, request_id: RequestIdDep
 ) -> Response:
-    route = routes.route(body.model, "chat")
+    route = routes.route(body.model, "chat", caller.allowed_aliases)
     upstream_body = route.chat_body(body)
     headers = route.headers()
 

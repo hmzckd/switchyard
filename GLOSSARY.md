@@ -7,7 +7,10 @@
 | **Model** | A concrete model on a provider, for example `gemma3:4b` on Ollama. |
 | **Target** | One provider and model pair that the gateway can send a request to. |
 | **Alias** | The model name a team writes in its request, such as `chat-fast`. The gateway turns it into an ordered list of targets. |
-| **Virtual key** | A key that Switchyard issues to a team. It is not a provider key; teams never see provider keys. |
+| **Virtual key** | A key that Switchyard issues to a team (`sk-sy-...`). It is not a provider key; teams never see provider keys. The database keeps only its SHA-256 hash. |
+| **Admin key** | The single key, set in `SWITCHYARD_ADMIN_KEY`, that may use the `/admin` endpoints to create, change and revoke virtual keys. It cannot call `/v1`. |
+| **Allowed aliases** | The aliases one virtual key may use. Any other alias is refused with `403`. |
+| **Key prefix** | The first ten characters of a key (`sk-sy-AbCd`), stored and shown so people can tell keys apart without seeing the secret. |
 | **Token** | The unit models read and write and providers bill by. A word is usually one to three tokens. |
 | **OpenAI-compatible API** | The request and response shapes of OpenAI's `/v1` API, which most providers and client libraries use. |
 | **Stream** | An answer sent piece by piece as server-sent events (`data: {...}` lines ending with `data: [DONE]`), so the user sees the first words before the model has finished. |
@@ -18,3 +21,4 @@
 | **Commit point** | The moment the gateway sends the first byte of a streamed answer. Before it, a failure can still become a normal error response; after it, the status is already 200 and a failure can only be reported inside the stream. |
 | **Cold start** | The first request to a model that is not in GPU memory yet: the provider loads it from disk first, so the first token can take seconds to minutes instead of a fraction of a second. |
 | **Model catalog** | `config/models.yaml`: the providers the gateway knows, the aliases clients may use, and the targets behind each alias. |
+| **Migration** | A numbered script in `migrations/` that changes the database schema one step. Alembic records which ones have run, so every database reaches the same schema the same way. |

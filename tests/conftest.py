@@ -11,6 +11,7 @@ from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
 from switchyard.config import Settings
 from tests.support.catalog import fake_catalog
+from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.recording import RecordingTransport
 
 
@@ -38,7 +39,12 @@ async def fake(fake_app: FastAPI) -> AsyncIterator[AsyncClient]:
 
 @pytest.fixture
 def settings() -> Settings:
-    return Settings(_env_file=None)
+    return make_settings()
+
+
+@pytest.fixture
+def keys() -> StaticKeys:
+    return StaticKeys()
 
 
 @pytest.fixture
@@ -47,15 +53,17 @@ def upstream(fake_app: FastAPI) -> RecordingTransport:
 
 
 @pytest.fixture
-def gateway_app(settings: Settings, upstream: RecordingTransport) -> FastAPI:
-    return create_app(settings, catalog=fake_catalog(), upstream_transport=upstream)
+def gateway_app(settings: Settings, upstream: RecordingTransport, keys: StaticKeys) -> FastAPI:
+    return create_app(settings, catalog=fake_catalog(), upstream_transport=upstream, keys=keys)
 
 
 @pytest.fixture
 async def client(gateway_app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with (
         gateway_app.router.lifespan_context(gateway_app),
-        AsyncClient(transport=ASGITransport(app=gateway_app), base_url="http://gateway") as client,
+        AsyncClient(
+            transport=ASGITransport(app=gateway_app), base_url="http://gateway", headers=auth()
+        ) as client,
     ):
         yield client
 
@@ -66,7 +74,7 @@ async def sdk(gateway_app: FastAPI) -> AsyncIterator[openai.AsyncOpenAI]:
         http_client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=gateway_app))
         async with openai.AsyncOpenAI(
             base_url="http://gateway/v1",
-            api_key="not-checked-yet",
+            api_key=TEST_KEY,
             http_client=http_client,
             max_retries=0,
         ) as client:
