@@ -13,6 +13,7 @@ from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
 from tests.support.catalog import fake_catalog
 from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
+from tests.support.limits import MemoryLimiter
 from tests.support.polling import eventually
 from tests.support.servers import running_server
 from tests.support.sse import DONE, json_events, parse_events
@@ -30,6 +31,7 @@ async def fake_and_gateway(
     first_token_delay_ms: float = 0,
     fake_provider: dict[str, Any] | None = None,
     usage: MemorySink | None = None,
+    limits: MemoryLimiter | None = None,
     **gateway_settings: Any,
 ) -> AsyncIterator[tuple[httpx2.AsyncClient, httpx2.AsyncClient]]:
     fake_settings = FakeSettings(
@@ -42,7 +44,11 @@ async def fake_and_gateway(
         settings = make_settings(**gateway_settings)
         catalog = fake_catalog(f"{fake_url}/v1", **(fake_provider or {}))
         gateway_app = create_app(
-            settings, catalog=catalog, keys=StaticKeys(), usage_sink=usage or MemorySink()
+            settings,
+            catalog=catalog,
+            keys=StaticKeys(),
+            usage_sink=usage or MemorySink(),
+            limiter=limits or MemoryLimiter(),
         )
         async with (
             running_server(gateway_app) as gateway_url,
@@ -60,7 +66,8 @@ async def fake_stats(fake: httpx2.AsyncClient) -> dict[str, int]:
 
 async def test_disconnecting_from_the_gateway_stops_the_provider() -> None:
     usage = MemorySink()
-    async with fake_and_gateway(usage=usage) as (fake, gateway):
+    limits = MemoryLimiter()
+    async with fake_and_gateway(usage=usage, limits=limits) as (fake, gateway):
         async with gateway.stream("POST", "/v1/chat/completions", json=CHAT) as response:
             lines = response.aiter_lines()
             for _ in range(10):
@@ -78,6 +85,8 @@ async def test_disconnecting_from_the_gateway_stops_the_provider() -> None:
     assert generated < 200
     [entry] = usage.entries
     assert entry.status == "cancelled"
+    assert limits.closed == [entry.request_id]
+    assert not any(limits.streams.values())
     assert entry.tokens_estimated
     assert 0 < entry.completion_tokens < 200
 

@@ -146,7 +146,7 @@ class StreamRelay:
         self.finished = True
         self.log()
         if self.on_finish is not None:
-            await self.on_finish(self.outcome)
+            await asyncio.shield(self.on_finish(self.outcome))
 
     def client_event(self, chunk: Chunk) -> str | None:
         if not self.client_wants_usage:

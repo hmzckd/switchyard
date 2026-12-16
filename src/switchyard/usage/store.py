@@ -21,6 +21,7 @@ class UsageGroup:
     requests: int
     errors: int
     cancelled: int
+    limited: int
     estimated: int
     prompt_tokens: int
     completion_tokens: int
@@ -62,6 +63,7 @@ class UsageStore:
                 func.count().label("requests"),
                 func.count().filter(UsageRecord.status == "error").label("errors"),
                 func.count().filter(UsageRecord.status == "cancelled").label("cancelled"),
+                func.count().filter(UsageRecord.status == "limited").label("limited"),
                 func.count().filter(UsageRecord.tokens_estimated).label("estimated"),
                 total(UsageRecord.prompt_tokens).label("prompt_tokens"),
                 total(UsageRecord.completion_tokens).label("completion_tokens"),

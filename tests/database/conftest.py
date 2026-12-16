@@ -14,6 +14,7 @@ from switchyard.db.session import create_engine, session_factory
 from switchyard.keys.store import KeyStore
 from tests.support.catalog import fake_catalog
 from tests.support.keys import make_settings
+from tests.support.limits import MemoryLimiter
 from tests.support.recording import RecordingTransport
 
 ALEMBIC_INI = Path(__file__).parents[2] / "alembic.ini"
@@ -51,4 +52,6 @@ def store(engine: AsyncEngine) -> KeyStore:
 @pytest.fixture
 def gateway_app(database_url: str, engine: AsyncEngine, upstream: RecordingTransport) -> FastAPI:
     settings = make_settings(database_url=database_url)
-    return create_app(settings, catalog=fake_catalog(), upstream_transport=upstream)
+    return create_app(
+        settings, catalog=fake_catalog(), upstream_transport=upstream, limiter=MemoryLimiter()
+    )

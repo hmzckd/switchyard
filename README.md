@@ -113,7 +113,7 @@ curl http://127.0.0.1:8700/admin/keys \
 - A key may use only its `allowed_aliases`: other aliases are `403 model_not_allowed`, and `/v1/models` lists only
   the allowed ones. A missing, unknown or revoked key is `401 invalid_api_key`.
 - Each key also stores a requests-per-minute limit (default 60), a daily token budget (200,000) and a limit on open
-  streams (4). They are enforced in a later step.
+  streams (4). See [Rate limits](#rate-limits); the token budget is enforced in a later step.
 - The gateway keeps a found key in memory for `SWITCHYARD_KEY_CACHE_SECONDS` (10 s) so that a request does not
   need a database query. A change made through this instance takes effect at once; other instances see it within
   10 s.
@@ -124,7 +124,8 @@ Database tables are created and changed only by Alembic migrations in `migration
 ### Usage and cost
 
 Every request that reaches a provider leaves one row in `usage_records`: key, alias, provider and model, prompt and
-completion tokens, cost, time to first token, duration and status (`ok`, `error`, `cancelled`).
+completion tokens, cost, time to first token, duration and status (`ok`, `error`, `cancelled`). A request refused by a
+rate limit leaves a row with status `limited` and no tokens.
 
 - **Prices** live in `config/models.yaml` under `prices`, per provider and model, in US dollars per million tokens.
   A target without a price stops the gateway from starting. Local models cost `0`; each one also has a `reference`
@@ -148,8 +149,30 @@ curl "http://127.0.0.1:8700/admin/usage?group_by=model&from=2026-12-01" \
 ```
 
 `group_by` is `day` (UTC) or `model`; `key_id`, `from` (inclusive) and `to` (exclusive) narrow the report. Each line has
-request, error, cancelled and estimated counts, token totals, `cost_usd` and `reference_cost_usd` (decimal strings),
-plus a `total` line.
+request, error, cancelled, limited and estimated counts, token totals, `cost_usd` and `reference_cost_usd` (decimal
+strings), plus a `total` line.
+
+### Rate limits
+
+Two limits per key are kept in Redis, so every gateway instance sees the same numbers:
+
+| Limit | How it is counted | When it is over |
+|---|---|---|
+| Requests per minute (`rpm_limit`) | A counter per key and clock minute: `INCR sy:rpm:{key}:{minute}` and `EXPIRE 120`, in one `MULTI` | `429 requests_per_minute`, `retry-after` = seconds until the next minute |
+| Open streams (`max_concurrent_streams`) | A lease per stream in the sorted set `sy:streams:{key}`: the member is the request id, the score is when the lease ends (now + the 300 s total timeout). A Lua script removes ended leases, counts the rest and adds the new one in one step | `429 concurrent_streams`, `retry-after: 1` |
+
+- `/v1/chat/completions` and `/v1/embeddings` count against the minute limit; only streamed chat takes a stream slot.
+  The slot is given back when the stream ends, fails or the client disconnects.
+- A lease, not a counter: if a gateway crashes in the middle of a stream, nothing gives its slot back. A plain
+  `INCR`/`DECR` counter would stay too high forever and lock the key out; a lease simply runs out after 300 s.
+- Answers carry OpenAI-style headers: `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests` and
+  `x-ratelimit-reset-requests` (for example `37s`); a `concurrent_streams` refusal adds `x-ratelimit-limit-streams` and
+  `x-ratelimit-remaining-streams`. The OpenAI client libraries raise their usual `RateLimitError`.
+- **When Redis is down, requests pass without limits (fail open)** and carry no `x-ratelimit-*` headers. The gateway
+  logs one warning when Redis becomes unreachable and one when it is back, and counts the unchecked requests. Usage
+  records still go to PostgreSQL. Redis calls give up after `SWITCHYARD_REDIS_TIMEOUT_SECONDS` (0.5 s) with no retries,
+  so an outage does not slow requests down.
+- Gateway instances use their own clocks for the minute and the lease end, so their clocks must be in sync (NTP).
 
 ### Call the gateway
 
@@ -217,7 +240,7 @@ uv run mypy
 uv run pytest
 ```
 
-The database tests start PostgreSQL in Docker with Testcontainers, so Docker must be running.
+The database and Redis tests start PostgreSQL and Redis in Docker with Testcontainers, so Docker must be running.
 
 ## Documentation
 

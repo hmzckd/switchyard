@@ -52,6 +52,31 @@ async def test_a_batch_is_written_in_one_go_and_summed_per_day(
     assert days[1].cost_micro_usd == 110
 
 
+async def test_limited_requests_are_counted_on_their_own(
+    store: KeyStore, usage_store: UsageStore
+) -> None:
+    key_id = await new_key_id(store)
+    await usage_store.insert_many(
+        [
+            usage_entry(key_id=key_id),
+            usage_entry(
+                key_id=key_id,
+                status="limited",
+                prompt_tokens=0,
+                completion_tokens=0,
+                cost_micro_usd=0,
+                reference_cost_micro_usd=0,
+                ttft_ms=None,
+            ),
+        ]
+    )
+
+    [day] = await usage_store.summary("day")
+
+    assert (day.requests, day.limited, day.errors) == (2, 1, 0)
+    assert day.cost_micro_usd == 110
+
+
 async def test_days_are_counted_in_utc(store: KeyStore, usage_store: UsageStore) -> None:
     key_id = await new_key_id(store)
     late_in_istanbul = datetime.fromisoformat("2026-12-16T01:30:00+03:00")

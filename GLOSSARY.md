@@ -26,3 +26,7 @@
 | **Micro-dollar** | One millionth of a US dollar, the unit costs are stored in as whole numbers. A price per million tokens in dollars is the same number in micro-dollars per token. |
 | **Reference cost** | What a request would have cost on a hosted API, using the reference price in `config/models.yaml`. For local models it is the saving; for paid models it equals the real cost. |
 | **Backpressure** | Slowing the producer down when the consumer cannot keep up. Here: when the usage queue is full, requests wait for space instead of losing records. |
+| **Rate limit** | A cap on how much one key may use in a period. Here: requests per minute and open streams; a request over a limit gets `429`. |
+| **Fixed window** | Counting requests per clock minute (`12:04:00` to `12:04:59`) and starting from zero at the next minute. Simple and cheap, but a key can send its limit at the end of one minute and again at the start of the next. |
+| **Lease** | A slot that is taken for a limited time and ends by itself unless it is given back earlier. Open streams are leases, so a crashed gateway cannot keep a key's slots forever. |
+| **Fail open** | Letting requests through when the system that checks a limit (Redis) is unreachable, instead of refusing them. The opposite, fail closed, refuses everything. |

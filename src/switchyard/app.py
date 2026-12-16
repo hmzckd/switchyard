@@ -13,6 +13,8 @@ from switchyard.db.session import create_engine, session_factory
 from switchyard.keys.cache import KeyCache
 from switchyard.keys.records import KeyLookup
 from switchyard.keys.store import KeyStore
+from switchyard.limits.limiter import Limiter
+from switchyard.limits.redis_limiter import RedisLimiter, connect
 from switchyard.providers.base import Provider
 from switchyard.providers.openai_compat import OpenAICompatibleProvider
 from switchyard.routing.catalog import Catalog, load_catalog
@@ -59,6 +61,7 @@ def create_app(
     upstream_transport: httpx2.AsyncBaseTransport | None = None,
     keys: KeyLookup | None = None,
     usage_sink: UsageSink | None = None,
+    limiter: Limiter | None = None,
 ) -> FastAPI:
     models_catalog = catalog or load_catalog(settings.models_file, environment())
 
@@ -79,6 +82,10 @@ def create_app(
             shutdown_seconds=settings.usage_shutdown_seconds,
         )
         app.state.usage = recorder
+        redis = connect(settings.redis_url, settings.redis_timeout_seconds)
+        app.state.limiter = limiter or RedisLimiter(
+            redis, lease_seconds=settings.upstream_total_timeout_seconds
+        )
         recorder.start()
         try:
             async with httpx2.AsyncClient(
@@ -90,6 +97,7 @@ def create_app(
                 yield
         finally:
             await recorder.close()
+            await redis.aclose()
             await engine.dispose()
 
     app = FastAPI(title="Switchyard", version=__version__, lifespan=lifespan)

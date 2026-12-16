@@ -30,6 +30,9 @@ class Settings(DatabaseSettings):
     usage_flush_seconds: float = Field(default=1.0, gt=0)
     usage_shutdown_seconds: float = Field(default=10.0, gt=0)
 
+    redis_url: str = "redis://127.0.0.1:6390/0"
+    redis_timeout_seconds: float = Field(default=0.5, gt=0)
+
     models_file: Path = Path("config/models.yaml")
     upstream_connect_timeout_seconds: float = Field(default=2.0, gt=0)
     upstream_first_token_timeout_seconds: float = Field(default=30.0, gt=0)

@@ -7,6 +7,7 @@ from httpx2 import ASGITransport, AsyncClient
 from switchyard.app import create_app
 from tests.support.catalog import fake_catalog
 from tests.support.keys import ADMIN_KEY, auth, make_settings
+from tests.support.limits import MemoryLimiter
 from tests.support.recording import RecordingTransport
 
 ADMIN = auth(ADMIN_KEY)
@@ -115,6 +116,7 @@ async def test_another_gateway_notices_a_revoke_after_its_cache_expires(
         make_settings(database_url=database_url, key_cache_seconds=0.3),
         catalog=fake_catalog(),
         upstream_transport=upstream,
+        limiter=MemoryLimiter(),
     )
     created = await create_key(client)
     headers = auth(created["key"])

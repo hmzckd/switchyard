@@ -19,6 +19,7 @@ class UsageLine(BaseModel):
     requests: int
     errors: int
     cancelled: int
+    limited: int
     estimated: int
     prompt_tokens: int
     completion_tokens: int
@@ -32,6 +33,7 @@ class UsageLine(BaseModel):
             requests=group.requests,
             errors=group.errors,
             cancelled=group.cancelled,
+            limited=group.limited,
             estimated=group.estimated,
             prompt_tokens=group.prompt_tokens,
             completion_tokens=group.completion_tokens,
@@ -66,6 +68,7 @@ def add_up(groups: list[UsageGroup]) -> UsageGroup:
         requests=sum(g.requests for g in groups),
         errors=sum(g.errors for g in groups),
         cancelled=sum(g.cancelled for g in groups),
+        limited=sum(g.limited for g in groups),
         estimated=sum(g.estimated for g in groups),
         prompt_tokens=sum(g.prompt_tokens for g in groups),
         completion_tokens=sum(g.completion_tokens for g in groups),

@@ -10,6 +10,7 @@ from switchyard.routing.router import Router
 from switchyard.streaming import StreamTimeouts
 from tests.support.catalog import fake_catalog
 from tests.support.keys import StaticKeys, auth, make_settings
+from tests.support.limits import MemoryLimiter
 from tests.support.recording import RecordingTransport
 from tests.support.usage import MemorySink
 
@@ -136,6 +137,7 @@ async def test_a_provider_that_never_answers_becomes_a_504(
         upstream_transport=ASGITransport(app=fake_app),
         keys=StaticKeys(),
         usage_sink=MemorySink(),
+        limiter=MemoryLimiter(),
     )
 
     async with (
@@ -156,6 +158,7 @@ async def test_an_unreachable_provider_becomes_a_502() -> None:
         catalog=fake_catalog("http://127.0.0.1:1/v1"),
         keys=StaticKeys(),
         usage_sink=MemorySink(),
+        limiter=MemoryLimiter(),
     )
 
     async with (

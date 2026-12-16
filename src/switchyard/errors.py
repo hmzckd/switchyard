@@ -71,6 +71,10 @@ def model_not_found(name: str) -> GatewayError:
     )
 
 
+def rate_limited(code: str, message: str, headers: Mapping[str, str]) -> GatewayError:
+    return GatewayError(429, "requests", code, message, headers=headers)
+
+
 CLIENT_ERROR_STATUSES = {400, 413, 422}
 
 
