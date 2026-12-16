@@ -22,3 +22,7 @@
 | **Cold start** | The first request to a model that is not in GPU memory yet: the provider loads it from disk first, so the first token can take seconds to minutes instead of a fraction of a second. |
 | **Model catalog** | `config/models.yaml`: the providers the gateway knows, the aliases clients may use, and the targets behind each alias. |
 | **Migration** | A numbered script in `migrations/` that changes the database schema one step. Alembic records which ones have run, so every database reaches the same schema the same way. |
+| **Usage record** | One row per request that reached a provider: who sent it, which model answered, tokens, cost, timing and outcome. Rows are only ever inserted. |
+| **Micro-dollar** | One millionth of a US dollar, the unit costs are stored in as whole numbers. A price per million tokens in dollars is the same number in micro-dollars per token. |
+| **Reference cost** | What a request would have cost on a hosted API, using the reference price in `config/models.yaml`. For local models it is the saving; for paid models it equals the real cost. |
+| **Backpressure** | Slowing the producer down when the consumer cannot keep up. Here: when the usage queue is full, requests wait for space instead of losing records. |

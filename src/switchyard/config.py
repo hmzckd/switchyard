@@ -25,6 +25,11 @@ class Settings(DatabaseSettings):
     admin_key: SecretStr = Field(min_length=16)
     key_cache_seconds: float = Field(default=10.0, ge=0)
 
+    usage_queue_size: int = Field(default=10_000, ge=1)
+    usage_batch_size: int = Field(default=100, ge=1)
+    usage_flush_seconds: float = Field(default=1.0, gt=0)
+    usage_shutdown_seconds: float = Field(default=10.0, gt=0)
+
     models_file: Path = Path("config/models.yaml")
     upstream_connect_timeout_seconds: float = Field(default=2.0, gt=0)
     upstream_first_token_timeout_seconds: float = Field(default=30.0, gt=0)

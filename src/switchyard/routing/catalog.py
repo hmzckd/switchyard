@@ -1,6 +1,8 @@
 import os
 import re
 from collections.abc import Mapping
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
@@ -46,6 +48,26 @@ class Target(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class Rate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    input_per_mtok: Decimal = Field(ge=0)
+    output_per_mtok: Decimal = Field(default=Decimal(0), ge=0)
+
+
+class ReferenceRate(Rate):
+    name: str = Field(min_length=1)
+    source: str = Field(min_length=1)
+    as_of: date
+
+
+class ModelPrice(Rate):
+    reference: ReferenceRate | None = None
+
+    def reference_rate(self) -> Rate:
+        return self.reference or self
+
+
 class Alias(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -59,6 +81,7 @@ class Catalog(BaseModel):
 
     providers: dict[str, ProviderConfig]
     aliases: dict[str, Alias]
+    prices: dict[str, dict[str, ModelPrice]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def targets_use_known_providers(self) -> Catalog:
@@ -67,6 +90,20 @@ class Catalog(BaseModel):
                 if target.provider not in self.providers:
                     raise ValueError(f"alias '{name}' uses unknown provider '{target.provider}'")
         return self
+
+    @model_validator(mode="after")
+    def every_target_has_a_price(self) -> Catalog:
+        for provider in self.prices:
+            if provider not in self.providers:
+                raise ValueError(f"prices list unknown provider '{provider}'")
+        for alias in self.aliases.values():
+            for target in alias.targets:
+                if target.model not in self.prices.get(target.provider, {}):
+                    raise ValueError(f"no price for {target.provider}/{target.model}")
+        return self
+
+    def price(self, target: Target) -> ModelPrice:
+        return self.prices[target.provider][target.model]
 
 
 def expand_variables(text: str, environ: Mapping[str, str]) -> str:

@@ -7,7 +7,7 @@ import pytest
 
 from switchyard.providers.base import Chunk
 from switchyard.providers.errors import UpstreamStreamError, UpstreamTimeoutError
-from switchyard.streaming import StreamRelay, StreamTimeouts, is_visible
+from switchyard.streaming import StreamOutcome, StreamRelay, StreamTimeouts, is_visible
 
 TIMEOUTS = StreamTimeouts(first_token=1.0, idle=1.0, total=5.0)
 
@@ -181,3 +181,61 @@ async def test_cancelling_the_relay_while_it_waits_closes_the_upstream() -> None
 
     assert upstream.closed
     assert relay.outcome.status == "cancelled"
+
+
+class Finished:
+    def __init__(self) -> None:
+        self.outcomes: list[StreamOutcome] = []
+
+    async def __call__(self, outcome: StreamOutcome) -> None:
+        self.outcomes.append(outcome)
+
+
+def reporting_relay(upstream: Upstream, finished: Finished, **timeouts: float) -> StreamRelay:
+    limits = StreamTimeouts(**{**TIMEOUTS.__dict__, **timeouts})
+    return StreamRelay(
+        "p", upstream.stream(), limits, False, "req-1", "a", "p/m", on_finish=finished
+    )
+
+
+async def test_a_finished_stream_is_reported_once_with_its_usage() -> None:
+    finished = Finished()
+    relay = reporting_relay(
+        Upstream([role_chunk(), content_chunk("hello"), finish_chunk(), usage_chunk()]), finished
+    )
+    await relay.open()
+    await collect(relay)
+    await relay.close()
+    await relay.finish()
+
+    assert len(finished.outcomes) == 1
+    outcome = finished.outcomes[0]
+    assert outcome.status == "completed"
+    assert outcome.usage is not None and outcome.usage.completion_tokens == 2
+    assert outcome.output_characters == len("hello")
+
+
+async def test_a_cancelled_stream_reports_how_much_text_was_sent() -> None:
+    finished = Finished()
+    relay = reporting_relay(Upstream([content_chunk("abc") for _ in range(100)]), finished)
+    await relay.open()
+    events = relay.events()
+    await anext(events)
+    await anext(events)
+
+    await events.aclose()
+
+    assert [outcome.status for outcome in finished.outcomes] == ["cancelled"]
+    assert finished.outcomes[0].usage is None
+    assert finished.outcomes[0].output_characters >= 6
+
+
+async def test_a_stream_that_fails_before_the_first_token_is_reported() -> None:
+    finished = Finished()
+    relay = reporting_relay(Upstream([role_chunk()], delay=0.2), finished, first_token=0.05)
+
+    with pytest.raises(UpstreamTimeoutError):
+        await relay.open()
+
+    assert [outcome.status for outcome in finished.outcomes] == ["failed"]
+    assert finished.outcomes[0].output_characters == 0

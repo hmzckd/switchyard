@@ -2,6 +2,23 @@ from typing import Any
 
 from switchyard.routing.catalog import Catalog
 
+FAKE_PRICES = {
+    "sim-large": {"input_per_mtok": "1.00", "output_per_mtok": "5.00"},
+    "sim-small": {
+        "input_per_mtok": "0",
+        "output_per_mtok": "0",
+        "reference": {
+            "name": "a small cloud model",
+            "source": "https://example.com/pricing",
+            "as_of": "2026-12-16",
+            "input_per_mtok": "0.05",
+            "output_per_mtok": "0.10",
+        },
+    },
+    "sim-missing": {"input_per_mtok": "0"},
+    "sim-embed": {"input_per_mtok": "0.02"},
+}
+
 
 def fake_catalog(base_url: str = "http://fake/v1", **fake_provider: Any) -> Catalog:
     return Catalog.model_validate(
@@ -29,5 +46,6 @@ def fake_catalog(base_url: str = "http://fake/v1", **fake_provider: Any) -> Cata
                     "targets": [{"provider": "fake", "model": "sim-embed"}],
                 },
             },
+            "prices": {"fake": FAKE_PRICES},
         }
     )

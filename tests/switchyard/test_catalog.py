@@ -1,3 +1,5 @@
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -104,6 +106,7 @@ def test_chat_aliases_get_a_default_max_tokens_cap() -> None:
         {
             "providers": {"p": {"base_url": "http://p/v1"}},
             "aliases": {"a": {"targets": [{"provider": "p", "model": "m"}]}},
+            "prices": {"p": {"m": {"input_per_mtok": 0}}},
         }
     )
 
@@ -114,3 +117,75 @@ def test_chat_aliases_get_a_default_max_tokens_cap() -> None:
 def test_a_missing_file_is_a_clear_error(tmp_path: Path) -> None:
     with pytest.raises(CatalogError, match=r"models\.yaml"):
         load_catalog(tmp_path / "models.yaml", environ={})
+
+
+def test_every_repository_target_has_a_price() -> None:
+    catalog = load_catalog(REPOSITORY_CATALOG, environ={})
+
+    for alias in catalog.aliases.values():
+        for target in alias.targets:
+            catalog.price(target)
+    gemma = catalog.prices["ollama"]["gemma3:4b"]
+    assert gemma.input_per_mtok == 0
+    assert gemma.reference is not None
+    assert gemma.reference.input_per_mtok == Decimal("0.05")
+    assert gemma.reference.as_of == date(2026, 12, 16)
+    assert catalog.prices["fake-cloud"]["sim-large"].output_per_mtok == Decimal("5.00")
+
+
+def test_a_target_without_a_price_is_an_error(tmp_path: Path) -> None:
+    path = write(
+        tmp_path,
+        """
+providers:
+  ollama:
+    base_url: http://127.0.0.1:11434/v1
+aliases:
+  chat-fast:
+    targets:
+      - provider: ollama
+        model: gemma3:4b
+prices:
+  ollama:
+    "gemma3:12b":
+      input_per_mtok: 0
+""",
+    )
+
+    with pytest.raises(CatalogError, match="no price for ollama/gemma3:4b"):
+        load_catalog(path, environ={})
+
+
+def test_prices_for_an_unknown_provider_are_an_error() -> None:
+    with pytest.raises(ValidationError, match="olama"):
+        Catalog.model_validate(
+            {
+                "providers": {"ollama": {"base_url": "http://p/v1"}},
+                "aliases": {},
+                "prices": {"olama": {"m": {"input_per_mtok": 0}}},
+            }
+        )
+
+
+def test_a_price_cannot_be_negative() -> None:
+    with pytest.raises(ValidationError, match="input_per_mtok"):
+        Catalog.model_validate(
+            {
+                "providers": {"p": {"base_url": "http://p/v1"}},
+                "aliases": {},
+                "prices": {"p": {"m": {"input_per_mtok": -1}}},
+            }
+        )
+
+
+def test_without_a_reference_the_reference_rate_is_the_real_rate() -> None:
+    catalog = Catalog.model_validate(
+        {
+            "providers": {"p": {"base_url": "http://p/v1"}},
+            "aliases": {},
+            "prices": {"p": {"m": {"input_per_mtok": "1.5", "output_per_mtok": "2"}}},
+        }
+    )
+
+    price = catalog.prices["p"]["m"]
+    assert price.reference_rate() is price

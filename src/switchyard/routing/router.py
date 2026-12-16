@@ -6,7 +6,7 @@ from typing import Any
 from switchyard.errors import invalid_request, model_not_allowed, model_not_found
 from switchyard.openai.schemas import ChatCompletionRequest, EmbeddingRequest
 from switchyard.providers.base import Provider
-from switchyard.routing.catalog import Catalog, Kind, ProviderConfig, Target
+from switchyard.routing.catalog import Catalog, Kind, ModelPrice, ProviderConfig, Target
 from switchyard.streaming import StreamTimeouts
 
 WHERE_TO_USE = {
@@ -22,6 +22,7 @@ class Route:
     target: Target
     provider: Provider
     timeouts: StreamTimeouts
+    price: ModelPrice
 
     @property
     def label(self) -> str:
@@ -96,4 +97,5 @@ class Router:
             target=target,
             provider=self.providers[target.provider],
             timeouts=self.timeouts[target.provider],
+            price=self.catalog.price(target),
         )

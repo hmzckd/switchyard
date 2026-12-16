@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -28,6 +28,10 @@ class StreamOutcome:
     ttft_seconds: float | None = None
     usage: Usage | None = None
     error_code: str | None = None
+    output_characters: int = 0
+
+
+FinishHook = Callable[[StreamOutcome], Awaitable[None]]
 
 
 def is_visible(chunk: Chunk) -> bool:
@@ -40,6 +44,16 @@ def is_visible(chunk: Chunk) -> bool:
     return False
 
 
+def visible_characters(chunk: Chunk) -> int:
+    total = 0
+    for choice in chunk.get("choices") or []:
+        delta = choice.get("delta") or {}
+        total += sum(
+            len(value) for key, value in delta.items() if key != "role" and isinstance(value, str)
+        )
+    return total
+
+
 class StreamRelay:
     def __init__(
         self,
@@ -50,6 +64,7 @@ class StreamRelay:
         request_id: str,
         alias: str,
         target: str,
+        on_finish: FinishHook | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.provider = provider
@@ -59,6 +74,8 @@ class StreamRelay:
         self.request_id = request_id
         self.alias = alias
         self.target = target
+        self.on_finish = on_finish
+        self.finished = False
         self.clock = clock
         self.started = clock()
         self.buffered: list[Chunk] = []
@@ -76,6 +93,7 @@ class StreamRelay:
             raise UpstreamTimeoutError(self.provider, "the stream stopped") from error
         if chunk.get("usage"):
             self.outcome.usage = Usage.model_validate(chunk["usage"])
+        self.outcome.output_characters += visible_characters(chunk)
         return chunk
 
     async def open(self) -> None:
@@ -92,7 +110,7 @@ class StreamRelay:
             self.outcome.status = "failed"
             self.outcome.error_code = from_upstream(error).code
             await self.close()
-            self.log()
+            await self.finish()
             raise
 
     async def events(self) -> AsyncGenerator[str]:
@@ -117,10 +135,18 @@ class StreamRelay:
             yield encode_event(DONE)
         finally:
             await self.close()
-            self.log()
+            await self.finish()
 
     async def close(self) -> None:
         await self.upstream.aclose()
+
+    async def finish(self) -> None:
+        if self.finished:
+            return
+        self.finished = True
+        self.log()
+        if self.on_finish is not None:
+            await self.on_finish(self.outcome)
 
     def client_event(self, chunk: Chunk) -> str | None:
         if not self.client_wants_usage:

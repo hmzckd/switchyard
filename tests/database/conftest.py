@@ -38,7 +38,7 @@ def database_url() -> Iterator[str]:
 async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     engine = create_engine(database_url)
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE api_keys"))
+        await connection.execute(text("TRUNCATE usage_records, api_keys"))
     yield engine
     await engine.dispose()
 

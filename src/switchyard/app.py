@@ -5,7 +5,7 @@ import httpx2
 from fastapi import FastAPI
 
 from switchyard import __version__
-from switchyard.api import admin, chat, embeddings, health, models
+from switchyard.api import admin, chat, embeddings, health, models, usage
 from switchyard.api.errors import register_error_handlers
 from switchyard.api.request_id import RequestIdMiddleware
 from switchyard.config import Settings, environment
@@ -18,6 +18,8 @@ from switchyard.providers.openai_compat import OpenAICompatibleProvider
 from switchyard.routing.catalog import Catalog, load_catalog
 from switchyard.routing.router import Router
 from switchyard.streaming import StreamTimeouts
+from switchyard.usage.recorder import UsageRecorder, UsageSink
+from switchyard.usage.store import UsageStore
 
 UPSTREAM_LIMITS = httpx2.Limits(max_connections=1000, max_keepalive_connections=100)
 
@@ -56,15 +58,28 @@ def create_app(
     catalog: Catalog | None = None,
     upstream_transport: httpx2.AsyncBaseTransport | None = None,
     keys: KeyLookup | None = None,
+    usage_sink: UsageSink | None = None,
 ) -> FastAPI:
     models_catalog = catalog or load_catalog(settings.models_file, environment())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_engine(settings.database_url)
-        store = KeyStore(session_factory(engine))
+        sessions = session_factory(engine)
+        store = KeyStore(sessions)
         app.state.key_store = store
         app.state.keys = KeyCache(keys or store, settings.key_cache_seconds)
+        usage_store = UsageStore(sessions)
+        app.state.usage_store = usage_store
+        recorder = UsageRecorder(
+            usage_sink or usage_store.insert_many,
+            queue_size=settings.usage_queue_size,
+            batch_size=settings.usage_batch_size,
+            flush_seconds=settings.usage_flush_seconds,
+            shutdown_seconds=settings.usage_shutdown_seconds,
+        )
+        app.state.usage = recorder
+        recorder.start()
         try:
             async with httpx2.AsyncClient(
                 transport=upstream_transport,
@@ -74,6 +89,7 @@ def create_app(
                 app.state.router = build_router(models_catalog, settings, client)
                 yield
         finally:
+            await recorder.close()
             await engine.dispose()
 
     app = FastAPI(title="Switchyard", version=__version__, lifespan=lifespan)
@@ -85,4 +101,5 @@ def create_app(
     app.include_router(embeddings.router)
     app.include_router(models.router)
     app.include_router(admin.router)
+    app.include_router(usage.router)
     return app

@@ -1,0 +1,81 @@
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+from switchyard.openai.schemas import EmbeddingUsage, Usage
+from switchyard.routing.router import Route
+from switchyard.streaming import StreamOutcome
+from switchyard.usage.cost import cost_micro_usd
+from switchyard.usage.entries import Status, UsageEntry, count_tokens
+from switchyard.usage.recorder import UsageRecorder
+
+STREAM_STATUS: dict[str, Status] = {"completed": "ok", "failed": "error", "cancelled": "cancelled"}
+
+
+def reported(usage: Usage | EmbeddingUsage | None) -> tuple[int, int] | None:
+    match usage:
+        case Usage():
+            return usage.prompt_tokens, usage.completion_tokens
+        case EmbeddingUsage():
+            return usage.prompt_tokens, 0
+        case _:
+            return None
+
+
+class Meter:
+    def __init__(
+        self,
+        recorder: UsageRecorder,
+        route: Route,
+        key_id: uuid.UUID,
+        request_id: str,
+        prompt_characters: int,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.recorder = recorder
+        self.route = route
+        self.key_id = key_id
+        self.request_id = request_id
+        self.prompt_characters = prompt_characters
+        self.clock = clock
+        self.started = clock()
+
+    async def finish(
+        self,
+        status: Status,
+        usage: Usage | EmbeddingUsage | None = None,
+        output_characters: int = 0,
+        ttft_seconds: float | None = None,
+    ) -> None:
+        produced = status == "ok" or ttft_seconds is not None or output_characters > 0
+        tokens = count_tokens(reported(usage), self.prompt_characters, output_characters, produced)
+        price = self.route.price
+        await self.recorder.record(
+            UsageEntry(
+                request_id=self.request_id,
+                key_id=self.key_id,
+                alias=self.route.alias,
+                provider=self.route.target.provider,
+                model=self.route.target.model,
+                prompt_tokens=tokens.prompt,
+                completion_tokens=tokens.completion,
+                tokens_estimated=tokens.estimated,
+                cost_micro_usd=cost_micro_usd(price, tokens.prompt, tokens.completion),
+                reference_cost_micro_usd=cost_micro_usd(
+                    price.reference_rate(), tokens.prompt, tokens.completion
+                ),
+                ttft_ms=None if ttft_seconds is None else round(ttft_seconds * 1000),
+                duration_ms=round((self.clock() - self.started) * 1000),
+                status=status,
+                created_at=datetime.now(UTC),
+            )
+        )
+
+    async def stream_finished(self, outcome: StreamOutcome) -> None:
+        await self.finish(
+            STREAM_STATUS[outcome.status],
+            outcome.usage,
+            outcome.output_characters,
+            outcome.ttft_seconds,
+        )

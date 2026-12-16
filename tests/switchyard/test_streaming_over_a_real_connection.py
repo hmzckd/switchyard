@@ -16,6 +16,7 @@ from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.polling import eventually
 from tests.support.servers import running_server
 from tests.support.sse import DONE, json_events, parse_events
+from tests.support.usage import MemorySink
 
 CHAT: dict[str, Any] = {
     "model": "cloud-sim",
@@ -28,6 +29,7 @@ CHAT: dict[str, Any] = {
 async def fake_and_gateway(
     first_token_delay_ms: float = 0,
     fake_provider: dict[str, Any] | None = None,
+    usage: MemorySink | None = None,
     **gateway_settings: Any,
 ) -> AsyncIterator[tuple[httpx2.AsyncClient, httpx2.AsyncClient]]:
     fake_settings = FakeSettings(
@@ -39,7 +41,9 @@ async def fake_and_gateway(
     async with running_server(create_fake_app(fake_settings)) as fake_url:
         settings = make_settings(**gateway_settings)
         catalog = fake_catalog(f"{fake_url}/v1", **(fake_provider or {}))
-        gateway_app = create_app(settings, catalog=catalog, keys=StaticKeys())
+        gateway_app = create_app(
+            settings, catalog=catalog, keys=StaticKeys(), usage_sink=usage or MemorySink()
+        )
         async with (
             running_server(gateway_app) as gateway_url,
             httpx2.AsyncClient(base_url=fake_url) as fake,
@@ -55,7 +59,8 @@ async def fake_stats(fake: httpx2.AsyncClient) -> dict[str, int]:
 
 
 async def test_disconnecting_from_the_gateway_stops_the_provider() -> None:
-    async with fake_and_gateway() as (fake, gateway):
+    usage = MemorySink()
+    async with fake_and_gateway(usage=usage) as (fake, gateway):
         async with gateway.stream("POST", "/v1/chat/completions", json=CHAT) as response:
             lines = response.aiter_lines()
             for _ in range(10):
@@ -71,6 +76,10 @@ async def test_disconnecting_from_the_gateway_stops_the_provider() -> None:
 
     assert after["tokens_generated"] == generated
     assert generated < 200
+    [entry] = usage.entries
+    assert entry.status == "cancelled"
+    assert entry.tokens_estimated
+    assert 0 < entry.completion_tokens < 200
 
 
 async def test_a_provider_that_goes_silent_ends_with_a_timeout_event() -> None:
@@ -87,13 +96,19 @@ async def test_a_provider_that_goes_silent_ends_with_a_timeout_event() -> None:
 
 
 async def test_a_provider_that_breaks_the_connection_ends_with_an_error_event() -> None:
-    async with fake_and_gateway() as (fake, gateway):
+    usage = MemorySink()
+    async with fake_and_gateway(usage=usage) as (fake, gateway):
         await fake.put("/_behavior", json={"fail": "cut", "fail_after_tokens": 5})
         response = await gateway.post("/v1/chat/completions", json=CHAT)
 
     events = json_events(response.text)
     assert events[-1]["error"]["code"] == "upstream_error"
     assert "connection broke" in events[-1]["error"]["message"]
+    [entry] = usage.entries
+    assert entry.status == "error"
+    assert entry.tokens_estimated
+    assert entry.prompt_tokens == 2
+    assert entry.completion_tokens > 0
 
 
 async def test_the_official_client_raises_on_a_mid_stream_error() -> None:

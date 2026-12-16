@@ -13,6 +13,7 @@ from switchyard.config import Settings
 from tests.support.catalog import fake_catalog
 from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.recording import RecordingTransport
+from tests.support.usage import MemorySink
 
 
 @pytest.fixture
@@ -48,13 +49,26 @@ def keys() -> StaticKeys:
 
 
 @pytest.fixture
+def usage() -> MemorySink:
+    return MemorySink()
+
+
+@pytest.fixture
 def upstream(fake_app: FastAPI) -> RecordingTransport:
     return RecordingTransport(ASGITransport(app=fake_app))
 
 
 @pytest.fixture
-def gateway_app(settings: Settings, upstream: RecordingTransport, keys: StaticKeys) -> FastAPI:
-    return create_app(settings, catalog=fake_catalog(), upstream_transport=upstream, keys=keys)
+def gateway_app(
+    settings: Settings, upstream: RecordingTransport, keys: StaticKeys, usage: MemorySink
+) -> FastAPI:
+    return create_app(
+        settings,
+        catalog=fake_catalog(),
+        upstream_transport=upstream,
+        keys=keys,
+        usage_sink=usage,
+    )
 
 
 @pytest.fixture

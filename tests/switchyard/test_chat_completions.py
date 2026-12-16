@@ -11,6 +11,7 @@ from switchyard.streaming import StreamTimeouts
 from tests.support.catalog import fake_catalog
 from tests.support.keys import StaticKeys, auth, make_settings
 from tests.support.recording import RecordingTransport
+from tests.support.usage import MemorySink
 
 CHAT: dict[str, Any] = {
     "model": "cloud-sim",
@@ -134,6 +135,7 @@ async def test_a_provider_that_never_answers_becomes_a_504(
         catalog=fake_catalog(),
         upstream_transport=ASGITransport(app=fake_app),
         keys=StaticKeys(),
+        usage_sink=MemorySink(),
     )
 
     async with (
@@ -150,7 +152,10 @@ async def test_a_provider_that_never_answers_becomes_a_504(
 
 async def test_an_unreachable_provider_becomes_a_502() -> None:
     app = create_app(
-        make_settings(), catalog=fake_catalog("http://127.0.0.1:1/v1"), keys=StaticKeys()
+        make_settings(),
+        catalog=fake_catalog("http://127.0.0.1:1/v1"),
+        keys=StaticKeys(),
+        usage_sink=MemorySink(),
     )
 
     async with (

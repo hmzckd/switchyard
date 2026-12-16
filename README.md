@@ -121,6 +121,36 @@ curl http://127.0.0.1:8700/admin/keys \
 Database tables are created and changed only by Alembic migrations in `migrations/`
 (`uv run alembic upgrade head`).
 
+### Usage and cost
+
+Every request that reaches a provider leaves one row in `usage_records`: key, alias, provider and model, prompt and
+completion tokens, cost, time to first token, duration and status (`ok`, `error`, `cancelled`).
+
+- **Prices** live in `config/models.yaml` under `prices`, per provider and model, in US dollars per million tokens.
+  A target without a price stops the gateway from starting. Local models cost `0`; each one also has a `reference`
+  price (the same model on a hosted API, with its source and date) so the report can show what the traffic would
+  have cost in the cloud.
+- **Money is an integer number of micro-dollars** (`bigint`), never a float. A price in dollars per million tokens is
+  exactly micro-dollars per token, so `cost = prompt_tokens * input_price + completion_tokens * output_price`, rounded
+  half up once per request.
+- **Token counts** come from the provider. When there are none (a stream that broke or was cancelled before the usage
+  chunk), the gateway estimates one token per three characters and marks the row `tokens_estimated`. A request that
+  failed before producing anything is recorded with zero tokens.
+- **Writing** never delays a response: rows go into an in-memory queue (10,000) and a background task inserts them in
+  batches of up to 100, at least once a second. When the queue is full, requests wait instead of dropping billing
+  data (backpressure). A failed insert is retried with backoff; a batch the database refuses outright (for example a
+  broken constraint) is logged with its request ids and skipped. On shutdown the queue is flushed, for at most
+  `SWITCHYARD_USAGE_SHUTDOWN_SECONDS` (10 s).
+
+```bash
+curl "http://127.0.0.1:8700/admin/usage?group_by=model&from=2026-12-01" \
+  -H "authorization: Bearer $SWITCHYARD_ADMIN_KEY"
+```
+
+`group_by` is `day` (UTC) or `model`; `key_id`, `from` (inclusive) and `to` (exclusive) narrow the report. Each line has
+request, error, cancelled and estimated counts, token totals, `cost_usd` and `reference_cost_usd` (decimal strings),
+plus a `total` line.
+
 ### Call the gateway
 
 With Ollama and the fake provider running, and a key in `SWITCHYARD_KEY`:

@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from switchyard.routing.router import Router
+from switchyard.usage.recorder import UsageRecorder
 
 
 def get_router(request: Request) -> Router:
@@ -15,5 +16,11 @@ def get_request_id(request: Request) -> str:
     return request_id
 
 
+def get_usage(request: Request) -> UsageRecorder:
+    usage: UsageRecorder = request.app.state.usage
+    return usage
+
+
 RouterDep = Annotated[Router, Depends(get_router)]
+UsageDep = Annotated[UsageRecorder, Depends(get_usage)]
 RequestIdDep = Annotated[str, Depends(get_request_id)]

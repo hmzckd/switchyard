@@ -15,7 +15,7 @@ def test_the_migrations_can_be_undone_and_run_again(database_url: str) -> None:
     assert tables(database_url) == {"alembic_version"}
 
     command.upgrade(config, "head")
-    assert tables(database_url) == {"alembic_version", "api_keys"}
+    assert tables(database_url) == {"alembic_version", "api_keys", "usage_records"}
 
 
 def tables(database_url: str) -> set[str]:

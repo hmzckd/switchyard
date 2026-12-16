@@ -36,3 +36,41 @@ aliases:
     targets:
       - provider: ollama
         model: qwen3-embedding:0.6b
+
+prices:
+  ollama:
+    "gemma3:4b":
+      input_per_mtok: 0
+      output_per_mtok: 0
+      reference:
+        name: Gemma 3 4B on DeepInfra
+        source: https://openrouter.ai/google/gemma-3-4b-it/providers
+        as_of: 2026-12-16
+        input_per_mtok: 0.05
+        output_per_mtok: 0.10
+    "qwen3:8b":
+      input_per_mtok: 0
+      output_per_mtok: 0
+      reference:
+        name: Qwen3 8B on Novita
+        source: https://www.getmaxim.ai/bifrost/llm-cost-calculator/model/qwen3-8b
+        as_of: 2026-12-16
+        input_per_mtok: 0.035
+        output_per_mtok: 0.138
+    "qwen3-embedding:0.6b":
+      input_per_mtok: 0
+      reference:
+        name: Qwen3-Embedding-0.6B on DeepInfra
+        source: https://deepinfra.com/Qwen/Qwen3-Embedding-0.6B/api
+        as_of: 2026-12-16
+        input_per_mtok: 0.01
+  fake-cloud:
+    sim-large:
+      input_per_mtok: 1.00
+      output_per_mtok: 5.00
+      reference:
+        name: OpenAI gpt-6.1-terra, standard tier
+        source: https://developers.openai.com/api/docs/pricing
+        as_of: 2026-12-16
+        input_per_mtok: 1.00
+        output_per_mtok: 5.00

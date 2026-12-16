@@ -9,6 +9,15 @@ class ChatMessage(BaseModel):
     role: str
     content: str | list[dict[str, Any]] | None = None
 
+    def characters(self) -> int:
+        match self.content:
+            case str():
+                return len(self.content)
+            case list():
+                return sum(len(part.get("text") or "") for part in self.content)
+            case _:
+                return 0
+
 
 class StreamOptions(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -33,6 +42,9 @@ class ChatCompletionRequest(BaseModel):
     def wants_usage(self) -> bool:
         return self.stream_options is not None and self.stream_options.include_usage
 
+    def prompt_characters(self) -> int:
+        return sum(message.characters() for message in self.messages)
+
 
 class Usage(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -52,6 +64,14 @@ class ChatCompletion(BaseModel):
     choices: list[dict[str, Any]]
     usage: Usage | None = None
 
+    def output_characters(self) -> int:
+        total = 0
+        for choice in self.choices:
+            content = (choice.get("message") or {}).get("content")
+            if isinstance(content, str):
+                total += len(content)
+        return total
+
 
 class EmbeddingRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -68,6 +88,10 @@ class EmbeddingRequest(BaseModel):
 
     def upstream_body(self) -> dict[str, Any]:
         return self.model_dump(exclude_unset=True)
+
+    def prompt_characters(self) -> int:
+        texts = [self.input] if isinstance(self.input, str) else self.input
+        return sum(len(text) for text in texts)
 
 
 class Embedding(BaseModel):

@@ -11,7 +11,9 @@ EVERY_ALIAS = frozenset({"cloud-sim", "chat-smart", "broken", "embed"})
 
 
 def make_settings(**overrides: Any) -> Settings:
-    return Settings(_env_file=None, admin_key=ADMIN_KEY, **overrides)
+    return Settings(
+        _env_file=None, admin_key=ADMIN_KEY, **{"usage_flush_seconds": 0.01, **overrides}
+    )
 
 
 def key_record(**overrides: Any) -> KeyRecord:
