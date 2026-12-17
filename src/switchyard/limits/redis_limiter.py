@@ -10,14 +10,23 @@ from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 
-from switchyard.limits.limiter import Decision
+from switchyard.limits.limiter import Decision, Reservation
 
 logger = logging.getLogger("switchyard.limits")
 
 WINDOW_SECONDS = 60
 WINDOW_KEY_SECONDS = 120
+DAY_SECONDS = 86_400
+DAY_KEY_SECONDS = 2 * DAY_SECONDS
 STREAM_RETRY_SECONDS = 1.0
-OPEN_STREAM = files(__package__).joinpath("open_stream.lua").read_text()
+
+
+def script(name: str) -> str:
+    return files(__package__).joinpath(name).read_text()
+
+
+RESERVE_TOKENS = script("reserve_tokens.lua")
+OPEN_STREAM = script("open_stream.lua")
 
 
 def connect(url: str, timeout_seconds: float) -> Redis:
@@ -30,6 +39,10 @@ def connect(url: str, timeout_seconds: float) -> Redis:
     )
 
 
+def token_key(key_id: uuid.UUID, day: str) -> str:
+    return f"sy:tok:{key_id}:{day}"
+
+
 class RedisLimiter:
     def __init__(
         self,
@@ -40,6 +53,7 @@ class RedisLimiter:
         self.client = client
         self.lease_seconds = lease_seconds
         self.clock = clock
+        self.reserve_tokens_script = client.register_script(RESERVE_TOKENS)
         self.open_stream_script = client.register_script(OPEN_STREAM)
         self.fail_open_total = 0
         self.failing = False
@@ -63,6 +77,31 @@ class RedisLimiter:
             pipe.expire(key, WINDOW_KEY_SECONDS)
             used, _ = await pipe.execute()
         return int(used)
+
+    async def reserve_tokens(self, key_id: uuid.UUID, limit: int, tokens: int) -> Decision | None:
+        now = self.clock()
+        day = time.strftime("%Y%m%d", time.gmtime(now))
+        result = await self.guarded(
+            self.reserve_tokens_script(
+                keys=[token_key(key_id, day)], args=[tokens, limit, DAY_KEY_SECONDS]
+            )
+        )
+        if result is None:
+            return None
+        reserved, used = (int(value) for value in result)
+        return Decision(
+            allowed=reserved == 1,
+            limit=limit,
+            remaining=max(limit - used, 0),
+            reset_seconds=DAY_SECONDS - now % DAY_SECONDS,
+            reservation=Reservation(key_id, day, tokens) if reserved == 1 else None,
+        )
+
+    async def settle_tokens(self, reservation: Reservation, used: int) -> None:
+        difference = used - reservation.tokens
+        if difference:
+            key = token_key(reservation.key_id, reservation.day)
+            await self.guarded(self.client.incrby(key, difference))
 
     async def open_stream(self, key_id: uuid.UUID, limit: int, request_id: str) -> Decision | None:
         now = self.clock()

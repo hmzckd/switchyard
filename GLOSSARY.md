@@ -30,3 +30,5 @@
 | **Fixed window** | Counting requests per clock minute (`12:04:00` to `12:04:59`) and starting from zero at the next minute. Simple and cheap, but a key can send its limit at the end of one minute and again at the start of the next. |
 | **Lease** | A slot that is taken for a limited time and ends by itself unless it is given back earlier. Open streams are leases, so a crashed gateway cannot keep a key's slots forever. |
 | **Fail open** | Letting requests through when the system that checks a limit (Redis) is unreachable, instead of refusing them. The opposite, fail closed, refuses everything. |
+| **Token budget** | The number of tokens one key may use per UTC day (`daily_token_limit`). It is the limit that caps spending; the request limit is only a coarse guard. |
+| **Reservation** | The estimated tokens a request takes from the budget before it goes to a provider. When the request ends it is settled: the difference to the real count is given back or charged. |

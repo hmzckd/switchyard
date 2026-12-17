@@ -4,10 +4,11 @@ from starlette.background import BackgroundTask
 
 from switchyard.api.auth import CallerDep
 from switchyard.api.dependencies import RequestIdDep, RouterDep, UsageDep
-from switchyard.api.limits import LimiterDep, count_request, open_stream
+from switchyard.api.limits import LimiterDep, Quota
 from switchyard.openai.schemas import ChatCompletionRequest
 from switchyard.providers.errors import UpstreamError
 from switchyard.streaming import StreamOutcome, StreamRelay
+from switchyard.usage.cost import estimate_tokens
 from switchyard.usage.meter import Meter
 
 router = APIRouter()
@@ -24,15 +25,19 @@ async def chat_completions(
 ) -> Response:
     route = routes.route(body.model, "chat", caller.allowed_aliases)
     upstream_body = route.chat_body(body)
-    meter = Meter(usage, route, caller.id, request_id, body.prompt_characters())
-    headers = {**route.headers(), **await count_request(limiter, caller, meter)}
+    prompt_characters = body.prompt_characters()
+    meter = Meter(usage, route, caller.id, request_id, prompt_characters)
+    quota = Quota(limiter, caller, request_id, meter)
+    await quota.admit(
+        estimate_tokens(prompt_characters) + upstream_body["max_tokens"], stream=body.stream
+    )
+    headers = {**route.headers(), **quota.headers}
 
     if body.stream:
-        await open_stream(limiter, caller, request_id, meter, headers)
 
         async def stream_finished(outcome: StreamOutcome) -> None:
-            await limiter.close_stream(caller.id, request_id)
-            await meter.stream_finished(outcome)
+            entry = await meter.stream_finished(outcome)
+            await quota.release(entry.tokens)
 
         relay = StreamRelay(
             provider=route.provider.name,
@@ -55,7 +60,8 @@ async def chat_completions(
     try:
         completion = await route.provider.chat_completion(upstream_body, request_id)
     except UpstreamError:
-        await meter.finish("error")
+        await quota.release((await meter.finish("error")).tokens)
         raise
-    await meter.finish("ok", completion.usage, completion.output_characters())
+    entry = await meter.finish("ok", completion.usage, completion.output_characters())
+    await quota.release(entry.tokens)
     return JSONResponse(completion.model_dump(exclude_unset=True), headers=headers)

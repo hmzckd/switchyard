@@ -87,6 +87,9 @@ async def test_disconnecting_from_the_gateway_stops_the_provider() -> None:
     assert entry.status == "cancelled"
     assert limits.closed == [entry.request_id]
     assert not any(limits.streams.values())
+    [(_, settled)] = limits.settled
+    assert entry.tokens_estimated
+    assert settled == entry.tokens
     assert entry.tokens_estimated
     assert 0 < entry.completion_tokens < 200
 

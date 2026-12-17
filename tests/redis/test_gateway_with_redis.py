@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 from fakeprovider.app import create_app as create_fake_app
 from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
+from switchyard.keys.records import KeyRecord
 from switchyard.limits.limiter import Limiter
 from switchyard.limits.redis_limiter import RedisLimiter
 from tests.support.catalog import fake_catalog
@@ -24,7 +25,9 @@ CALLER = key_record(rpm_limit=3, max_concurrent_streams=1)
 
 
 @asynccontextmanager
-async def gateway(redis_url: str, limiter: Limiter | None = None) -> AsyncIterator[AsyncClient]:
+async def gateway(
+    redis_url: str, limiter: Limiter | None = None, caller: KeyRecord = CALLER
+) -> AsyncIterator[AsyncClient]:
     fake = create_fake_app(
         FakeSettings(
             _env_file=None, first_token_delay_ms=100, tokens_per_second=50, completion_tokens=5
@@ -34,7 +37,7 @@ async def gateway(redis_url: str, limiter: Limiter | None = None) -> AsyncIterat
         make_settings(redis_url=redis_url),
         catalog=fake_catalog(),
         upstream_transport=ASGITransport(app=fake),
-        keys=StaticKeys({TEST_KEY: CALLER}),
+        keys=StaticKeys({TEST_KEY: caller}),
         usage_sink=MemorySink(),
         limiter=limiter,
     )
@@ -74,3 +77,22 @@ async def test_a_second_stream_at_the_same_time_is_refused_and_the_slot_comes_ba
     assert sorted([first.status_code, second.status_code]) == [200, 429]
     assert after.status_code == 200
     assert await redis.zcard(f"sy:streams:{CALLER.id}") == 0
+
+
+async def test_two_answers_at_once_cannot_reserve_more_than_the_daily_budget(
+    redis_url: str, redis: Redis
+) -> None:
+    caller = key_record(daily_token_limit=1500)
+
+    async with gateway(redis_url, caller=caller) as client:
+        first, second = await asyncio.gather(
+            client.post("/v1/chat/completions", json=CHAT),
+            client.post("/v1/chat/completions", json=CHAT),
+        )
+        after = await client.post("/v1/chat/completions", json=CHAT)
+
+    assert sorted([first.status_code, second.status_code]) == [200, 429]
+    assert after.status_code == 200
+    answered = [r for r in (first, second, after) if r.status_code == 200]
+    [key] = await redis.keys(f"sy:tok:{caller.id}:*")
+    assert await redis.get(key) == str(sum(r.json()["usage"]["total_tokens"] for r in answered))

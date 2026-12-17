@@ -113,7 +113,7 @@ curl http://127.0.0.1:8700/admin/keys \
 - A key may use only its `allowed_aliases`: other aliases are `403 model_not_allowed`, and `/v1/models` lists only
   the allowed ones. A missing, unknown or revoked key is `401 invalid_api_key`.
 - Each key also stores a requests-per-minute limit (default 60), a daily token budget (200,000) and a limit on open
-  streams (4). See [Rate limits](#rate-limits); the token budget is enforced in a later step.
+  streams (4). See [Rate limits](#rate-limits).
 - The gateway keeps a found key in memory for `SWITCHYARD_KEY_CACHE_SECONDS` (10 s) so that a request does not
   need a database query. A change made through this instance takes effect at once; other instances see it within
   10 s.
@@ -154,25 +154,35 @@ strings), plus a `total` line.
 
 ### Rate limits
 
-Two limits per key are kept in Redis, so every gateway instance sees the same numbers:
+Three limits per key are kept in Redis, so every gateway instance sees the same numbers:
 
 | Limit | How it is counted | When it is over |
 |---|---|---|
 | Requests per minute (`rpm_limit`) | A counter per key and clock minute: `INCR sy:rpm:{key}:{minute}` and `EXPIRE 120`, in one `MULTI` | `429 requests_per_minute`, `retry-after` = seconds until the next minute |
+| Tokens per day (`daily_token_limit`) | Reserve before, settle after (below), under `sy:tok:{key}:{YYYYMMDD}`, UTC days, kept 48 hours | `429 tokens_per_day`, `retry-after` = seconds until midnight UTC |
 | Open streams (`max_concurrent_streams`) | A lease per stream in the sorted set `sy:streams:{key}`: the member is the request id, the score is when the lease ends (now + the 300 s total timeout). A Lua script removes ended leases, counts the rest and adds the new one in one step | `429 concurrent_streams`, `retry-after: 1` |
 
-- `/v1/chat/completions` and `/v1/embeddings` count against the minute limit; only streamed chat takes a stream slot.
-  The slot is given back when the stream ends, fails or the client disconnects.
+- **Token budget.** The real token count is known only after the answer, so the gateway reserves an estimate first:
+  one token per three characters of the prompt plus `max_tokens` (the alias's cap when the request sets none). A Lua
+  script adds the estimate only if it fits in what is left today, so concurrent requests cannot all take the same
+  remainder. When the request ends, the difference to the real count is added back; a request that failed before
+  producing anything returns its whole reservation. A smaller `max_tokens` reserves less. See
+  [ADR 0003](docs/adr/0003-reserve-and-settle-a-daily-token-budget.md).
+- `/v1/chat/completions` and `/v1/embeddings` count against the minute limit and the token budget (embeddings only
+  for their input); only streamed chat takes a stream slot. The slot is given back when the stream ends, fails or
+  the client disconnects.
 - A lease, not a counter: if a gateway crashes in the middle of a stream, nothing gives its slot back. A plain
   `INCR`/`DECR` counter would stay too high forever and lock the key out; a lease simply runs out after 300 s.
-- Answers carry OpenAI-style headers: `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests` and
-  `x-ratelimit-reset-requests` (for example `37s`); a `concurrent_streams` refusal adds `x-ratelimit-limit-streams` and
-  `x-ratelimit-remaining-streams`. The OpenAI client libraries raise their usual `RateLimitError`.
+- Answers carry OpenAI-style headers: `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests`,
+  `x-ratelimit-reset-requests` (for example `37s`) and the same three for `tokens` (`6h12m5s`); a
+  `concurrent_streams` refusal adds `x-ratelimit-limit-streams` and `x-ratelimit-remaining-streams`. The OpenAI
+  client libraries raise their usual `RateLimitError`.
 - **When Redis is down, requests pass without limits (fail open)** and carry no `x-ratelimit-*` headers. The gateway
   logs one warning when Redis becomes unreachable and one when it is back, and counts the unchecked requests. Usage
   records still go to PostgreSQL. Redis calls give up after `SWITCHYARD_REDIS_TIMEOUT_SECONDS` (0.5 s) with no retries,
   so an outage does not slow requests down.
-- Gateway instances use their own clocks for the minute and the lease end, so their clocks must be in sync (NTP).
+- Gateway instances use their own clocks for the minute, the day and the lease end, so their clocks must be in sync
+  (NTP).
 
 ### Call the gateway
 

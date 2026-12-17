@@ -47,33 +47,33 @@ class Meter:
         usage: Usage | EmbeddingUsage | None = None,
         output_characters: int = 0,
         ttft_seconds: float | None = None,
-    ) -> None:
+    ) -> UsageEntry:
         produced = status == "ok" or ttft_seconds is not None or output_characters > 0
         tokens = count_tokens(reported(usage), self.prompt_characters, output_characters, produced)
         price = self.route.price
-        await self.recorder.record(
-            UsageEntry(
-                request_id=self.request_id,
-                key_id=self.key_id,
-                alias=self.route.alias,
-                provider=self.route.target.provider,
-                model=self.route.target.model,
-                prompt_tokens=tokens.prompt,
-                completion_tokens=tokens.completion,
-                tokens_estimated=tokens.estimated,
-                cost_micro_usd=cost_micro_usd(price, tokens.prompt, tokens.completion),
-                reference_cost_micro_usd=cost_micro_usd(
-                    price.reference_rate(), tokens.prompt, tokens.completion
-                ),
-                ttft_ms=None if ttft_seconds is None else round(ttft_seconds * 1000),
-                duration_ms=round((self.clock() - self.started) * 1000),
-                status=status,
-                created_at=datetime.now(UTC),
-            )
+        entry = UsageEntry(
+            request_id=self.request_id,
+            key_id=self.key_id,
+            alias=self.route.alias,
+            provider=self.route.target.provider,
+            model=self.route.target.model,
+            prompt_tokens=tokens.prompt,
+            completion_tokens=tokens.completion,
+            tokens_estimated=tokens.estimated,
+            cost_micro_usd=cost_micro_usd(price, tokens.prompt, tokens.completion),
+            reference_cost_micro_usd=cost_micro_usd(
+                price.reference_rate(), tokens.prompt, tokens.completion
+            ),
+            ttft_ms=None if ttft_seconds is None else round(ttft_seconds * 1000),
+            duration_ms=round((self.clock() - self.started) * 1000),
+            status=status,
+            created_at=datetime.now(UTC),
         )
+        await self.recorder.record(entry)
+        return entry
 
-    async def stream_finished(self, outcome: StreamOutcome) -> None:
-        await self.finish(
+    async def stream_finished(self, outcome: StreamOutcome) -> UsageEntry:
+        return await self.finish(
             STREAM_STATUS[outcome.status],
             outcome.usage,
             outcome.output_characters,

@@ -46,3 +46,7 @@ class UsageEntry:
     duration_ms: int
     status: Status
     created_at: datetime
+
+    @property
+    def tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens

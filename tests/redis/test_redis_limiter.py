@@ -7,6 +7,7 @@ import uuid
 import pytest
 from redis.asyncio import Redis
 
+from switchyard.limits.limiter import Reservation
 from switchyard.limits.redis_limiter import RedisLimiter, connect
 from tests.support.clock import Clock
 
@@ -67,6 +68,90 @@ async def test_minute_counters_clean_themselves_up(redis: Redis) -> None:
 
     [key] = await redis.keys(f"sy:rpm:{key_id}:*")
     assert 60 < await redis.ttl(key) <= 120
+
+
+MIDNIGHT = 1_800_000_000 - 1_800_000_000 % 86_400
+
+
+async def test_a_reservation_takes_its_tokens_from_todays_budget(redis: Redis) -> None:
+    clock = Clock(MIDNIGHT + 6 * 3600)
+    limiter = limiter_for(redis, clock)
+    key_id = uuid.uuid7()
+
+    decision = await limiter.reserve_tokens(key_id, limit=1000, tokens=300)
+
+    assert decision is not None
+    assert decision.allowed
+    assert decision.remaining == 700
+    assert decision.reset_seconds == 18 * 3600
+    assert decision.reservation is not None
+    key = f"sy:tok:{key_id}:{decision.reservation.day}"
+    assert await redis.get(key) == "300"
+    assert 86_400 < await redis.ttl(key) <= 2 * 86_400
+
+
+async def test_a_request_that_does_not_fit_in_what_is_left_is_refused(redis: Redis) -> None:
+    limiter = limiter_for(redis, Clock())
+    key_id = uuid.uuid7()
+    await limiter.reserve_tokens(key_id, limit=1000, tokens=800)
+
+    refused = await limiter.reserve_tokens(key_id, limit=1000, tokens=300)
+    fits = await limiter.reserve_tokens(key_id, limit=1000, tokens=200)
+
+    assert refused is not None and not refused.allowed
+    assert refused.remaining == 200
+    assert refused.reservation is None
+    assert fits is not None and fits.allowed and fits.remaining == 0
+
+
+async def test_settling_replaces_the_estimate_with_the_real_count(redis: Redis) -> None:
+    limiter = limiter_for(redis, Clock())
+    key_id = uuid.uuid7()
+    smaller = await limiter.reserve_tokens(key_id, limit=10_000, tokens=1000)
+    larger = await limiter.reserve_tokens(key_id, limit=10_000, tokens=100)
+    assert smaller is not None and smaller.reservation is not None
+    assert larger is not None and larger.reservation is not None
+
+    await limiter.settle_tokens(smaller.reservation, used=40)
+    await limiter.settle_tokens(larger.reservation, used=130)
+
+    assert await redis.get(f"sy:tok:{key_id}:{smaller.reservation.day}") == "170"
+
+
+async def test_a_new_utc_day_has_a_fresh_budget_and_late_answers_settle_on_their_own_day(
+    redis: Redis,
+) -> None:
+    clock = Clock(MIDNIGHT - 10)
+    limiter = limiter_for(redis, clock)
+    key_id = uuid.uuid7()
+    before = await limiter.reserve_tokens(key_id, limit=1000, tokens=1000)
+
+    clock.advance(20)
+    after = await limiter.reserve_tokens(key_id, limit=1000, tokens=1000)
+    assert before is not None and before.reservation is not None
+    await limiter.settle_tokens(before.reservation, used=10)
+
+    assert after is not None and after.allowed
+    assert after.reservation is not None
+    assert before.reservation.day != after.reservation.day
+    assert await redis.get(f"sy:tok:{key_id}:{before.reservation.day}") == "10"
+    assert await redis.get(f"sy:tok:{key_id}:{after.reservation.day}") == "1000"
+
+
+async def test_fifty_requests_at_once_never_spend_more_than_the_budget(redis: Redis) -> None:
+    gateways = [limiter_for(connect_like(redis), Clock()) for _ in range(5)]
+    key_id = uuid.uuid7()
+
+    decisions = await asyncio.gather(
+        *(gateways[n % 5].reserve_tokens(key_id, limit=1000, tokens=100) for n in range(50))
+    )
+
+    admitted = [d for d in decisions if d and d.allowed]
+    assert len(admitted) == 10
+    [key] = await redis.keys(f"sy:tok:{key_id}:*")
+    assert await redis.get(key) == "1000"
+    for gateway in gateways:
+        await gateway.client.aclose()
 
 
 async def test_streams_are_refused_once_the_key_has_its_limit_open(redis: Redis) -> None:
@@ -161,13 +246,16 @@ async def test_requests_pass_quickly_when_redis_is_unreachable(
 
     with caplog.at_level(logging.WARNING, logger="switchyard.limits"):
         counted = await limiter.count_request(key_id, limit=1)
+        reserved = await limiter.reserve_tokens(key_id, limit=1, tokens=10)
+        await limiter.settle_tokens(Reservation(key_id, "20261217", 10), used=3)
         opened = await limiter.open_stream(key_id, limit=1, request_id="a")
         await limiter.close_stream(key_id, "a")
 
     assert counted is None
+    assert reserved is None
     assert opened is None
     assert time.perf_counter() - started < 1
-    assert limiter.fail_open_total == 3
+    assert limiter.fail_open_total == 5
     [warning] = caplog.records
     assert "unreachable" in warning.getMessage()
     await client.aclose()
