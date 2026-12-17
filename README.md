@@ -308,7 +308,7 @@ nearest question this key asked before:
 
 ```text
 x-switchyard-cache: semantic-hit
-x-switchyard-cache-distance: 0.0712
+x-switchyard-cache-distance: 0.0517
 ```
 
 - **Only single questions:** one user message with text, after optional system or developer messages, in a request
@@ -326,6 +326,12 @@ x-switchyard-cache-distance: 0.0712
   The tool embeds the 60 question pairs in `tools/semantic_pairs.yaml` (Turkish and English; half reworded, half
   alike but different, such as Istanbul and Ankara weather) and prints, for each limit, how many reworded questions
   it finds and how many wrong answers it would give. Measure again after changing the embedding model.
+
+  With `qwen3-embedding:0.6b` on a T4 the default is **0.06**: the closest pair with a different meaning ("Is the
+  museum open on Monday?" / "... on Sunday?") is 0.0795 apart, so 0.06 gives no wrong answer but finds only 1 of the
+  30 reworded questions. At 0.10 it would already answer 2 questions with the answer to another one. This small
+  model catches only questions that are nearly the same
+  ([measurement](docs/measurements/semantic-threshold-qwen3-embedding-0.6b.md)).
 - **Storage:** the `semantic_cache` table (pgvector `vector(1024)`, HNSW index with `vector_cosine_ops`) keeps each
   question, its answer and when it expires (`SWITCHYARD_CACHE_TTL_SECONDS`). Expired rows are deleted while new ones
   are written.
@@ -353,3 +359,4 @@ The database and Redis tests start PostgreSQL and Redis in Docker with Testconta
 
 - [GLOSSARY.md](GLOSSARY.md): the words this project uses
 - [docs/adr](docs/adr): architecture decisions
+- [docs/measurements](docs/measurements): measured results the defaults come from

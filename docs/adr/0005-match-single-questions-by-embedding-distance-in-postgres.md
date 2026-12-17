@@ -42,7 +42,8 @@ Questions to answer:
    insert deletes up to 100 expired rows. PostgreSQL is already there for keys and usage; pgvector adds the vector
    type and an HNSW index (`vector_cosine_ops`) without another service to run. A B-tree index on
    `(key_id, alias, context_hash)` lets PostgreSQL pick the exact path when that group is small.
-4. **The limit is a setting measured with data** (`SWITCHYARD_SEMANTIC_CACHE_MAX_DISTANCE`, 0.10 until measured).
+4. **The limit is a setting measured with data** (`SWITCHYARD_SEMANTIC_CACHE_MAX_DISTANCE`, a guessed 0.10 until
+   measured, 0.06 since; see Measurement).
    `tools/semantic_threshold.py` embeds 60 question pairs in Turkish and English: 30 with the same meaning in other
    words, 30 that look alike but mean something else (another city, day, number, opening or closing). For each limit
    it counts reworded questions found and wrong answers given, and recommends the largest limit with no wrong answer.
@@ -57,6 +58,24 @@ Questions to answer:
    A timeout, an embedding error or a database error skips the semantic cache for that request: it becomes a miss
    and goes to the provider. The change is logged once when the cache becomes unavailable and once when it is back.
 7. **Only answers that may be cached exactly are stored**: complete answers from the first target.
+
+## Measurement
+
+On a Colab T4 with `qwen3-embedding:0.6b` (2026-12-17, full output in
+[docs/measurements](../measurements/semantic-threshold-qwen3-embedding-0.6b.md)):
+
+- Without an instruction, the closest pair with a different meaning is 0.0795 ("Is the museum open on Monday?" /
+  "... on Sunday?"). The largest limit in the table without a wrong answer is 0.06, and it finds 1 of the 30 reworded
+  questions. At the guessed 0.10 it would find 4 and give 2 wrong answers; at 0.20, 13 found and 16 wrong.
+- With the instruction `Instruct: Given a question, retrieve questions that ask the same thing\nQuery:` the reworded
+  pairs move closer, and so do the different ones: the closest different pair is 0.0640 and the safe limit is again
+  0.06 with 1 found, with less room to the first wrong answer. The instruction is not used.
+- Through the gateway, the same question in lower case and without its question mark was 0.1227 from the original,
+  farther than the question asked in other words (0.0517).
+
+The default is 0.06 without an instruction. With this model the semantic cache only catches questions that are
+nearly the same, and gave no wrong answer in the measurement. A larger embedding model, or normalising case and
+punctuation before embedding, are the next things to measure.
 
 ## Consequences
 

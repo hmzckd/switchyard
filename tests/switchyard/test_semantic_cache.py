@@ -111,7 +111,7 @@ async def test_a_question_with_one_word_changed_is_a_new_question(
     assert chats(upstream) == 2
     [line] = [r.getMessage() for r in caplog.records if "miss" in r.getMessage()]
     assert line.startswith("semantic cache miss nearest=0.1")
-    assert "limit=0.1000 alias=faq" in line
+    assert "limit=0.0600 alias=faq" in line
 
 
 @pytest.mark.parametrize("settings", [make_settings(semantic_cache_max_distance=0.2)])
