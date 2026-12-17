@@ -18,6 +18,26 @@ async def test_embeddings_are_deterministic_unit_vectors(fake: AsyncClient) -> N
     assert body["usage"] == {"prompt_tokens": 4, "total_tokens": 4}
 
 
+def cosine(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+async def test_texts_that_share_words_get_close_vectors(fake: AsyncClient) -> None:
+    texts = [
+        "Which platform does the night train leave from?",
+        "which platform does the NIGHT train leave from",
+        "Which platform does the morning train leave from?",
+        "Will it rain in Ankara tomorrow?",
+    ]
+    response = await fake.post("/v1/embeddings", json={"model": "sim-embed", "input": texts})
+
+    question, same_words, one_word_changed, unrelated = (
+        item["embedding"] for item in response.json()["data"]
+    )
+    assert math.isclose(cosine(question, same_words), 1.0)
+    assert cosine(question, one_word_changed) > cosine(question, unrelated)
+
+
 async def test_embeddings_reject_a_chat_model(fake: AsyncClient) -> None:
     response = await fake.post("/v1/embeddings", json={"model": "sim-large", "input": "x"})
 

@@ -10,7 +10,13 @@ async def test_lists_the_aliases_in_the_openai_format(client: AsyncClient) -> No
     assert response.status_code == 200
     body = response.json()
     assert body["object"] == "list"
-    assert [model["id"] for model in body["data"]] == ["cloud-sim", "chat-smart", "broken", "embed"]
+    assert [model["id"] for model in body["data"]] == [
+        "cloud-sim",
+        "chat-smart",
+        "faq",
+        "broken",
+        "embed",
+    ]
     assert all(model["object"] == "model" for model in body["data"])
     assert all(model["owned_by"] == "switchyard" for model in body["data"])
 

@@ -9,7 +9,7 @@ from switchyard.streaming import StreamTimeouts
 from tests.support.catalog import fake_catalog
 
 DEFAULTS = StreamTimeouts(first_token=30, idle=15, total=300)
-ALL = {"cloud-sim", "chat-smart", "broken", "embed"}
+ALL = {"cloud-sim", "chat-smart", "faq", "broken", "embed"}
 
 
 class NamedProvider:
@@ -53,7 +53,7 @@ def test_aliases_that_share_a_target_share_its_breaker() -> None:
 
 
 def test_lists_every_alias() -> None:
-    assert router().aliases() == ["cloud-sim", "chat-smart", "broken", "embed"]
+    assert router().aliases() == ["cloud-sim", "chat-smart", "faq", "broken", "embed"]
 
 
 def test_lists_only_the_allowed_aliases_in_catalog_order() -> None:

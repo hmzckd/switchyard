@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, Protocol
 
-CacheStatus = Literal["hit", "miss", "bypass"]
+CacheStatus = Literal["hit", "semantic-hit", "miss", "bypass"]
 NOT_REPLAYABLE = ("tools", "functions", "logprobs")
 
 
@@ -46,19 +46,3 @@ def wants_cache(headers: Mapping[str, str], body: dict[str, Any]) -> bool:
     if any(body.get(name) for name in NOT_REPLAYABLE):
         return False
     return body.get("temperature") == 0
-
-
-@dataclass(frozen=True)
-class CacheSlot:
-    cache: AnswerCache
-    key_id: uuid.UUID
-    digest: str
-
-    async def lookup(self) -> CachedAnswer | None:
-        return await self.cache.get(self.key_id, self.digest)
-
-    async def keep(
-        self, provider: str, model: str, completion: dict[str, Any], cost_micro_usd: int
-    ) -> None:
-        answer = CachedAnswer(provider, model, completion, cost_micro_usd)
-        await self.cache.put(self.key_id, self.digest, answer)

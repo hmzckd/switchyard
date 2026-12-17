@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from switchyard.cache.answers import AnswerCache
+from switchyard.cache.semantic import SemanticCache
 from switchyard.routing.router import Router
 from switchyard.usage.recorder import UsageRecorder
 
@@ -22,6 +23,11 @@ def get_cache(request: Request) -> AnswerCache:
     return cache
 
 
+def get_semantic(request: Request) -> SemanticCache:
+    semantic: SemanticCache = request.app.state.semantic
+    return semantic
+
+
 def get_usage(request: Request) -> UsageRecorder:
     usage: UsageRecorder = request.app.state.usage
     return usage
@@ -31,3 +37,4 @@ RouterDep = Annotated[Router, Depends(get_router)]
 UsageDep = Annotated[UsageRecorder, Depends(get_usage)]
 RequestIdDep = Annotated[str, Depends(get_request_id)]
 CacheDep = Annotated[AnswerCache, Depends(get_cache)]
+SemanticDep = Annotated[SemanticCache, Depends(get_semantic)]

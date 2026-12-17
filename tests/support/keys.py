@@ -8,7 +8,7 @@ from switchyard.keys.secrets import hash_key
 ADMIN_KEY = "test-admin-key-0123456789"
 TEST_KEY = "sk-sy-test0000000000000000000000000000000000000"
 EVERY_ALIAS = frozenset(
-    {"cloud-sim", "chat-smart", "broken", "embed", "with-backup", "embed-with-backup"}
+    {"cloud-sim", "chat-smart", "faq", "broken", "embed", "with-backup", "embed-with-backup"}
 )
 
 

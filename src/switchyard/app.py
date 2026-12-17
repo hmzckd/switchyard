@@ -11,6 +11,8 @@ from switchyard.api.errors import register_error_handlers
 from switchyard.api.request_id import RequestIdMiddleware
 from switchyard.cache.answers import AnswerCache
 from switchyard.cache.redis_cache import RedisCache
+from switchyard.cache.semantic import RouterEmbedder, SemanticCache, SemanticStore
+from switchyard.cache.semantic_store import PostgresSemanticStore
 from switchyard.config import Settings, environment
 from switchyard.db.session import create_engine, session_factory
 from switchyard.keys.cache import KeyCache
@@ -20,7 +22,7 @@ from switchyard.limits.limiter import Limiter
 from switchyard.limits.redis_limiter import RedisLimiter, connect
 from switchyard.providers.base import Provider
 from switchyard.providers.openai_compat import OpenAICompatibleProvider
-from switchyard.routing.catalog import Catalog, load_catalog
+from switchyard.routing.catalog import Catalog, CatalogError, load_catalog
 from switchyard.routing.router import Router
 from switchyard.streaming import StreamTimeouts
 from switchyard.usage.recorder import UsageRecorder, UsageSink
@@ -70,6 +72,34 @@ def build_router(
     )
 
 
+def check_semantic_cache(catalog: Catalog, settings: Settings) -> None:
+    if not catalog.semantic_aliases():
+        return
+    name = settings.semantic_cache_embedding_alias
+    alias = catalog.aliases.get(name)
+    if alias is None or alias.kind != "embedding":
+        raise CatalogError(
+            f"semantic_cache needs an embedding alias named '{name}' "
+            "(SWITCHYARD_SEMANTIC_CACHE_EMBEDDING_ALIAS)"
+        )
+
+
+def build_semantic_cache(
+    catalog: Catalog, settings: Settings, router: Router, store: SemanticStore
+) -> SemanticCache:
+    embedder = RouterEmbedder(
+        router, settings.semantic_cache_embedding_alias, settings.semantic_cache_instruction
+    )
+    return SemanticCache(
+        embedder,
+        store,
+        catalog.semantic_aliases(),
+        max_distance=settings.semantic_cache_max_distance,
+        timeout_seconds=settings.semantic_cache_timeout_seconds,
+        ttl_seconds=settings.cache_ttl_seconds,
+    )
+
+
 def create_app(
     settings: Settings,
     catalog: Catalog | None = None,
@@ -78,9 +108,11 @@ def create_app(
     usage_sink: UsageSink | None = None,
     limiter: Limiter | None = None,
     cache: AnswerCache | None = None,
+    semantic_store: SemanticStore | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> FastAPI:
     models_catalog = catalog or load_catalog(settings.models_file, environment())
+    check_semantic_cache(models_catalog, settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -111,7 +143,14 @@ def create_app(
                 timeout=upstream_timeout(settings),
                 limits=UPSTREAM_LIMITS,
             ) as client:
-                app.state.router = build_router(models_catalog, settings, client, clock)
+                router = build_router(models_catalog, settings, client, clock)
+                app.state.router = router
+                app.state.semantic = build_semantic_cache(
+                    models_catalog,
+                    settings,
+                    router,
+                    semantic_store or PostgresSemanticStore(sessions),
+                )
                 yield
         finally:
             await recorder.close()

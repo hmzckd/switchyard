@@ -37,5 +37,11 @@
 | **Trial request** | The single request a half-open breaker lets through to find out whether its target works again. |
 | **Exact cache** | Answers kept in Redis for an hour and reused when the same key sends the same request again with `temperature: 0`. "Same" means the same fingerprint, not similar wording; that is the semantic cache. |
 | **Fingerprint** | The SHA-256 of a request written as JSON with sorted keys, minus the fields that cannot change the answer (`stream`, `user`). Two requests with the same fingerprint must get the same answer. |
-| **Cache hit / miss / bypass** | `hit`: the answer came from the cache. `miss`: the request could be cached but was not there yet, so a provider answered (and the answer was stored). `bypass`: the request may not use the cache at all. |
+| **Cache hit / miss / bypass** | `hit`: the answer came from the cache. `semantic-hit`: it came from the semantic cache, for a question asked in other words. `miss`: the request could be cached but was not there yet, so a provider answered (and the answer was stored). `bypass`: the request may not use the cache at all. |
 | **Saved cost** | What a cache hit would have cost if it had gone to the provider: the cost of the answer it reused. |
+| **Embedding** | A list of numbers (here 1,024) that a model computes for a text so that texts with a similar meaning get similar numbers. |
+| **Cosine distance** | How far apart two embeddings point: 0 for the same direction, 1 for unrelated, 2 for opposite. pgvector writes it `<=>`. |
+| **Semantic cache** | Answers reused for a question that means the same as one asked before, found by the cosine distance between their embeddings. |
+| **False match** | A semantic cache hit for a question that only looks like the stored one ("Istanbul" and "Ankara" weather): the user gets an answer to another question. |
+| **HNSW** | Hierarchical Navigable Small World: the pgvector index that finds near vectors without comparing against every row. It is approximate. |
+| **pgvector** | The PostgreSQL extension that adds the `vector` type, distance operators and vector indexes. |

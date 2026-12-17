@@ -24,6 +24,7 @@ class UsageGroup:
     limited: int
     fallbacks: int
     cache_hits: int
+    semantic_hits: int
     estimated: int
     prompt_tokens: int
     completion_tokens: int
@@ -69,6 +70,7 @@ class UsageStore:
                 func.count().filter(UsageRecord.status == "limited").label("limited"),
                 func.count().filter(UsageRecord.fallback_used).label("fallbacks"),
                 func.count().filter(UsageRecord.cache == "hit").label("cache_hits"),
+                func.count().filter(UsageRecord.cache == "semantic-hit").label("semantic_hits"),
                 func.count().filter(UsageRecord.tokens_estimated).label("estimated"),
                 total(UsageRecord.prompt_tokens).label("prompt_tokens"),
                 total(UsageRecord.completion_tokens).label("completion_tokens"),

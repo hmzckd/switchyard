@@ -5,11 +5,12 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from switchyard.api.auth import CallerDep
-from switchyard.api.dependencies import CacheDep, RequestIdDep, RouterDep, UsageDep
+from switchyard.api.dependencies import CacheDep, RequestIdDep, RouterDep, SemanticDep, UsageDep
 from switchyard.api.limits import LimiterDep, Quota
-from switchyard.cache.answers import CachedAnswer, CacheSlot, wants_cache
+from switchyard.cache.answers import wants_cache
 from switchyard.cache.fingerprint import fingerprint
 from switchyard.cache.replay import AnswerCollector, replay
+from switchyard.cache.slot import CacheSlot, Found
 from switchyard.errors import GatewayError
 from switchyard.openai.schemas import ChatCompletion, ChatCompletionRequest
 from switchyard.providers.errors import UpstreamError
@@ -23,11 +24,11 @@ router = APIRouter()
 
 
 async def answer_from_cache(
-    answer: CachedAnswer, body: ChatCompletionRequest, meter: Meter, headers: dict[str, str]
+    found: Found, body: ChatCompletionRequest, meter: Meter, headers: dict[str, str]
 ) -> Response:
-    await meter.served_from_cache(answer)
-    headers = {**headers, **answer.headers(), "x-switchyard-cache": "hit"}
-    completion = answer.fresh_completion()
+    await meter.served_from_cache(found.answer, found.status)
+    headers = {**headers, **found.headers()}
+    completion = found.answer.fresh_completion()
     if body.stream:
         return StreamingResponse(
             replay(completion, body.wants_usage()),
@@ -46,6 +47,7 @@ async def chat_completions(
     usage: UsageDep,
     limiter: LimiterDep,
     cache: CacheDep,
+    similar: SemanticDep,
     request_id: RequestIdDep,
 ) -> Response:
     route = routes.route(body.model, "chat", caller.allowed_aliases)
@@ -58,10 +60,11 @@ async def chat_completions(
     slot: CacheSlot | None = None
     asked = body.upstream_body()
     if wants_cache(request.headers, asked):
-        slot = CacheSlot(cache, caller.id, fingerprint(route, asked, max_tokens))
+        question = similar.question(route, caller.id, asked, max_tokens, request_id)
+        slot = CacheSlot(cache, caller.id, fingerprint(route, asked, max_tokens), question)
         meter.cache = "miss"
-        if (answer := await slot.lookup()) is not None:
-            return await answer_from_cache(answer, body, meter, quota.headers)
+        if (found := await slot.lookup()) is not None:
+            return await answer_from_cache(found, body, meter, quota.headers)
 
     await quota.hold(estimate_tokens(prompt_characters) + max_tokens, stream=body.stream)
     headers = {**quota.headers, "x-switchyard-cache": meter.cache}

@@ -22,6 +22,7 @@ class UsageLine(BaseModel):
     limited: int
     fallbacks: int
     cache_hits: int
+    semantic_hits: int
     estimated: int
     prompt_tokens: int
     completion_tokens: int
@@ -39,6 +40,7 @@ class UsageLine(BaseModel):
             limited=group.limited,
             fallbacks=group.fallbacks,
             cache_hits=group.cache_hits,
+            semantic_hits=group.semantic_hits,
             estimated=group.estimated,
             prompt_tokens=group.prompt_tokens,
             completion_tokens=group.completion_tokens,
@@ -77,6 +79,7 @@ def add_up(groups: list[UsageGroup]) -> UsageGroup:
         limited=sum(g.limited for g in groups),
         fallbacks=sum(g.fallbacks for g in groups),
         cache_hits=sum(g.cache_hits for g in groups),
+        semantic_hits=sum(g.semantic_hits for g in groups),
         estimated=sum(g.estimated for g in groups),
         prompt_tokens=sum(g.prompt_tokens for g in groups),
         completion_tokens=sum(g.completion_tokens for g in groups),

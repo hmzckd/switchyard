@@ -25,6 +25,7 @@ aliases:
 
   cloud-sim:
     max_tokens: 1024
+    semantic_cache: true
     targets:
       - provider: fake-cloud
         model: sim-large

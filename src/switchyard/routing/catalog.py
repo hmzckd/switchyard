@@ -74,6 +74,13 @@ class Alias(BaseModel):
     kind: Kind = "chat"
     max_tokens: int = Field(default=1024, ge=1)
     targets: list[Target] = Field(min_length=1)
+    semantic_cache: bool = False
+
+    @model_validator(mode="after")
+    def semantic_cache_is_for_chat(self) -> Alias:
+        if self.semantic_cache and self.kind != "chat":
+            raise ValueError("semantic_cache can only be turned on for chat aliases")
+        return self
 
 
 class Catalog(BaseModel):
@@ -101,6 +108,9 @@ class Catalog(BaseModel):
                 if target.model not in self.prices.get(target.provider, {}):
                     raise ValueError(f"no price for {target.provider}/{target.model}")
         return self
+
+    def semantic_aliases(self) -> list[str]:
+        return [name for name, alias in self.aliases.items() if alias.semantic_cache]
 
     def price(self, target: Target) -> ModelPrice:
         return self.prices[target.provider][target.model]

@@ -33,6 +33,10 @@ class Settings(DatabaseSettings):
     redis_url: str = "redis://127.0.0.1:6390/0"
     redis_timeout_seconds: float = Field(default=0.5, gt=0)
     cache_ttl_seconds: int = Field(default=3600, ge=1)
+    semantic_cache_embedding_alias: str = "embed"
+    semantic_cache_max_distance: float = Field(default=0.10, gt=0, lt=2)
+    semantic_cache_timeout_seconds: float = Field(default=2.0, gt=0)
+    semantic_cache_instruction: str = ""
 
     models_file: Path = Path("config/models.yaml")
     upstream_connect_timeout_seconds: float = Field(default=2.0, gt=0)

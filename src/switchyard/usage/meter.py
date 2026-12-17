@@ -81,8 +81,8 @@ class Meter:
             outcome.ttft_seconds,
         )
 
-    async def served_from_cache(self, answer: CachedAnswer) -> UsageEntry:
-        self.cache = "hit"
+    async def served_from_cache(self, answer: CachedAnswer, status: CacheStatus) -> UsageEntry:
+        self.cache = status
         return await self.record(
             provider=answer.provider,
             model=answer.model,

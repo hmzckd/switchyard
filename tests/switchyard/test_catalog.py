@@ -5,7 +5,10 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from switchyard.app import create_app
 from switchyard.routing.catalog import Catalog, CatalogError, expand_variables, load_catalog
+from tests.support.catalog import fake_catalog
+from tests.support.keys import make_settings
 
 REPOSITORY_CATALOG = Path(__file__).parents[2] / "config" / "models.yaml"
 
@@ -30,6 +33,7 @@ def test_the_repository_catalog_has_the_documented_aliases() -> None:
     assert catalog.aliases["embed"].kind == "embedding"
     assert str(catalog.providers["ollama"].base_url) == "http://127.0.0.1:11434/v1"
     assert catalog.providers["fake-cloud"].api_key is None
+    assert catalog.semantic_aliases() == ["cloud-sim"]
 
 
 def test_provider_addresses_come_from_the_environment() -> None:
@@ -189,3 +193,46 @@ def test_without_a_reference_the_reference_rate_is_the_real_rate() -> None:
 
     price = catalog.prices["p"]["m"]
     assert price.reference_rate() is price
+
+
+def test_the_semantic_cache_is_off_unless_an_alias_turns_it_on() -> None:
+    catalog = Catalog.model_validate(
+        {
+            "providers": {"p": {"base_url": "http://p/v1"}},
+            "aliases": {
+                "plain": {"targets": [{"provider": "p", "model": "m"}]},
+                "faq": {"semantic_cache": True, "targets": [{"provider": "p", "model": "m"}]},
+            },
+            "prices": {"p": {"m": {"input_per_mtok": 0}}},
+        }
+    )
+
+    assert catalog.aliases["plain"].semantic_cache is False
+    assert catalog.semantic_aliases() == ["faq"]
+
+
+def test_an_embedding_alias_cannot_use_the_semantic_cache() -> None:
+    with pytest.raises(ValidationError, match="only be turned on for chat aliases"):
+        Catalog.model_validate(
+            {
+                "providers": {"p": {"base_url": "http://p/v1"}},
+                "aliases": {
+                    "e": {
+                        "kind": "embedding",
+                        "semantic_cache": True,
+                        "targets": [{"provider": "p", "model": "m"}],
+                    }
+                },
+                "prices": {"p": {"m": {"input_per_mtok": 0}}},
+            }
+        )
+
+
+@pytest.mark.parametrize("name", ["missing", "cloud-sim"], ids=["unknown", "a chat alias"])
+def test_the_gateway_does_not_start_without_an_embedding_alias_for_the_semantic_cache(
+    name: str,
+) -> None:
+    settings = make_settings(semantic_cache_embedding_alias=name)
+
+    with pytest.raises(CatalogError, match=f"embedding alias named '{name}'"):
+        create_app(settings, catalog=fake_catalog())

@@ -1,6 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -13,7 +15,7 @@ from sqlalchemy import (
     false,
     func,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 NAMING_CONVENTION = {
@@ -53,7 +55,7 @@ class UsageRecord(Base):
     __tablename__ = "usage_records"
     __table_args__ = (
         CheckConstraint("status IN ('ok', 'error', 'cancelled', 'limited')", name="status_known"),
-        CheckConstraint("cache IN ('hit', 'miss', 'bypass')", name="cache_known"),
+        CheckConstraint("cache IN ('hit', 'semantic-hit', 'miss', 'bypass')", name="cache_known"),
         Index(None, "key_id", "created_at"),
     )
 
@@ -75,3 +77,30 @@ class UsageRecord(Base):
     cache: Mapped[str] = mapped_column(String(16), server_default="bypass")
     saved_micro_usd: Mapped[int] = mapped_column(BigInteger, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+EMBEDDING_DIMENSIONS = 1024
+
+
+class SemanticCacheEntry(Base):
+    __tablename__ = "semantic_cache"
+    __table_args__ = (
+        Index(None, "key_id", "alias", "context_hash"),
+        Index(None, "expires_at"),
+        Index(
+            "ix_semantic_cache_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    key_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("api_keys.id"))
+    alias: Mapped[str] = mapped_column(String(100))
+    context_hash: Mapped[str] = mapped_column(String(64))
+    question: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
+    answer: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

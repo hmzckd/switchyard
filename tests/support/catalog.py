@@ -39,6 +39,11 @@ def fake_document(base_url: str, **fake_provider: Any) -> dict[str, Any]:
                     {"provider": "fake", "model": "sim-large"},
                 ],
             },
+            "faq": {
+                "max_tokens": 256,
+                "semantic_cache": True,
+                "targets": [{"provider": "fake", "model": "sim-large"}],
+            },
             "broken": {"targets": [{"provider": "fake", "model": "sim-missing"}]},
             "embed": {
                 "kind": "embedding",

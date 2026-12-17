@@ -125,9 +125,9 @@ Database tables are created and changed only by Alembic migrations in `migration
 
 Every request that reaches a provider or is answered from the cache leaves one row in `usage_records`: key, alias,
 provider and model, prompt and completion tokens, cost, time to first token, duration, status (`ok`, `error`,
-`cancelled`), `fallback_used`, `cache` (`hit`, `miss`, `bypass`) and `saved_micro_usd`. The provider and model are
-those of the target that answered, or of the last one tried (the first one when every target was skipped). A request
-refused by a rate limit leaves a row with status `limited` and no tokens.
+`cancelled`), `fallback_used`, `cache` (`hit`, `semantic-hit`, `miss`, `bypass`) and `saved_micro_usd`. The provider
+and model are those of the target that answered, or of the last one tried (the first one when every target was
+skipped). A request refused by a rate limit leaves a row with status `limited` and no tokens.
 
 - **Prices** live in `config/models.yaml` under `prices`, per provider and model, in US dollars per million tokens.
   A target without a price stops the gateway from starting. Local models cost `0`; each one also has a `reference`
@@ -151,7 +151,7 @@ curl "http://127.0.0.1:8700/admin/usage?group_by=model&from=2026-12-01" \
 ```
 
 `group_by` is `day` (UTC) or `model`; `key_id`, `from` (inclusive) and `to` (exclusive) narrow the report. Each line has
-request, error, cancelled, limited, fallback, cache hit and estimated counts, token totals, `cost_usd`,
+request, error, cancelled, limited, fallback, cache hit, semantic hit and estimated counts, token totals, `cost_usd`,
 `reference_cost_usd` and `saved_usd` (decimal strings), plus a `total` line.
 
 ### Rate limits
@@ -299,6 +299,44 @@ The first call answers with `x-switchyard-cache: miss`, the second with `x-switc
   `0`.
 - **When Redis is down** every request is a miss and nothing is stored (fail open, logged once). Two identical
   requests that arrive together both go to the provider; the cache only helps the ones after them.
+
+### Semantic cache
+
+An alias with `semantic_cache: true` (in the default catalog: `cloud-sim`) also answers a question asked in other
+words. After an exact miss, the gateway embeds the question with the `embed` alias and looks in PostgreSQL for the
+nearest question this key asked before:
+
+```text
+x-switchyard-cache: semantic-hit
+x-switchyard-cache-distance: 0.0712
+```
+
+- **Only single questions:** one user message with text, after optional system or developer messages, in a request
+  that may use the exact cache. In a conversation, the same last message can mean something else ("Will it rain
+  tomorrow?" after "I fly to Ankara tonight"), so conversations are never matched.
+- **Only the question may differ.** The system messages, `max_tokens`, every other field, the alias, the first target
+  and the key must be exactly the same (a SHA-256 of the request without the question text).
+- **Near enough** means a cosine distance of at most `SWITCHYARD_SEMANTIC_CACHE_MAX_DISTANCE`. The limit is measured,
+  not guessed:
+
+  ```bash
+  uv run python -m tools.semantic_threshold --base-url http://127.0.0.1:11434/v1 --model qwen3-embedding:0.6b
+  ```
+
+  The tool embeds the 60 question pairs in `tools/semantic_pairs.yaml` (Turkish and English; half reworded, half
+  alike but different, such as Istanbul and Ankara weather) and prints, for each limit, how many reworded questions
+  it finds and how many wrong answers it would give. Measure again after changing the embedding model.
+- **Storage:** the `semantic_cache` table (pgvector `vector(1024)`, HNSW index with `vector_cosine_ops`) keeps each
+  question, its answer and when it expires (`SWITCHYARD_CACHE_TTL_SECONDS`). Expired rows are deleted while new ones
+  are written.
+- **Cost:** the embedding call is the gateway's own work and is not counted against the key. A semantic hit is
+  recorded like an exact hit, with `cache = semantic-hit`, and counted as `semantic_hits` in `/admin/usage`.
+- **Fail open:** embedding and search get `SWITCHYARD_SEMANTIC_CACHE_TIMEOUT_SECONDS` (2 s) together. A timeout, a
+  failing embedding model or database skips the semantic cache for that request, with one log line when it becomes
+  unavailable and one when it is back. `SWITCHYARD_SEMANTIC_CACHE_INSTRUCTION` puts a fixed text in front of every
+  embedded question, for models that expect an instruction.
+
+See [ADR 0005](docs/adr/0005-match-single-questions-by-embedding-distance-in-postgres.md).
 
 ## Checks
 
