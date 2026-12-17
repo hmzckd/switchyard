@@ -21,11 +21,13 @@ class UsageLine(BaseModel):
     cancelled: int
     limited: int
     fallbacks: int
+    cache_hits: int
     estimated: int
     prompt_tokens: int
     completion_tokens: int
     cost_usd: Decimal
     reference_cost_usd: Decimal
+    saved_usd: Decimal
 
     @classmethod
     def from_group(cls, group: UsageGroup) -> UsageLine:
@@ -36,11 +38,13 @@ class UsageLine(BaseModel):
             cancelled=group.cancelled,
             limited=group.limited,
             fallbacks=group.fallbacks,
+            cache_hits=group.cache_hits,
             estimated=group.estimated,
             prompt_tokens=group.prompt_tokens,
             completion_tokens=group.completion_tokens,
             cost_usd=micro_to_usd(group.cost_micro_usd),
             reference_cost_usd=micro_to_usd(group.reference_cost_micro_usd),
+            saved_usd=micro_to_usd(group.saved_micro_usd),
         )
 
 
@@ -72,11 +76,13 @@ def add_up(groups: list[UsageGroup]) -> UsageGroup:
         cancelled=sum(g.cancelled for g in groups),
         limited=sum(g.limited for g in groups),
         fallbacks=sum(g.fallbacks for g in groups),
+        cache_hits=sum(g.cache_hits for g in groups),
         estimated=sum(g.estimated for g in groups),
         prompt_tokens=sum(g.prompt_tokens for g in groups),
         completion_tokens=sum(g.completion_tokens for g in groups),
         cost_micro_usd=sum(g.cost_micro_usd for g in groups),
         reference_cost_micro_usd=sum(g.reference_cost_micro_usd for g in groups),
+        saved_micro_usd=sum(g.saved_micro_usd for g in groups),
     )
 
 

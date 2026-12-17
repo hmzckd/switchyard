@@ -9,6 +9,7 @@ from fakeprovider.app import create_app as create_fake_app
 from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
 from switchyard.config import Settings
+from tests.support.cache import MemoryCache
 from tests.support.catalog import catalog_with_backup
 from tests.support.clock import Clock
 from tests.support.hosts import Hosts
@@ -52,6 +53,7 @@ def gateway_app(
     keys: StaticKeys,
     usage: MemorySink,
     limits: MemoryLimiter,
+    answers: MemoryCache,
     clock: Clock,
 ) -> FastAPI:
     return create_app(
@@ -61,6 +63,7 @@ def gateway_app(
         keys=keys,
         usage_sink=usage,
         limiter=limits,
+        cache=answers,
         clock=clock,
     )
 
@@ -261,3 +264,21 @@ async def test_embeddings_fall_back_too(
     assert response.headers["x-switchyard-provider"] == "backup"
     [entry] = usage.entries
     assert entry.fallback_used
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_an_answer_from_the_backup_is_not_cached(
+    client: AsyncClient, fake: AsyncClient, answers: MemoryCache, stream: bool
+) -> None:
+    deterministic = {**CHAT, "temperature": 0, "stream": stream}
+    await fail(fake)
+    from_backup = await client.post("/v1/chat/completions", json=deterministic)
+    await fail(fake, "none")
+
+    from_primary = await client.post("/v1/chat/completions", json=deterministic)
+
+    assert from_backup.headers["x-switchyard-provider"] == "backup"
+    assert from_backup.headers["x-switchyard-cache"] == "miss"
+    assert from_primary.headers["x-switchyard-provider"] == "fake"
+    assert from_primary.headers["x-switchyard-cache"] == "miss"
+    assert len(answers.answers) == 1

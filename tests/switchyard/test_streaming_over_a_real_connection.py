@@ -11,6 +11,7 @@ import pytest
 from fakeprovider.app import create_app as create_fake_app
 from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
+from tests.support.cache import MemoryCache
 from tests.support.catalog import catalog_with_backup, fake_catalog
 from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.limits import MemoryLimiter
@@ -24,6 +25,7 @@ CHAT: dict[str, Any] = {
     "messages": [{"role": "user", "content": "hello"}],
     "stream": True,
 }
+DETERMINISTIC = {**CHAT, "temperature": 0}
 
 
 @asynccontextmanager
@@ -32,6 +34,7 @@ async def fake_and_gateway(
     fake_provider: dict[str, Any] | None = None,
     usage: MemorySink | None = None,
     limits: MemoryLimiter | None = None,
+    cache: MemoryCache | None = None,
     **gateway_settings: Any,
 ) -> AsyncIterator[tuple[httpx2.AsyncClient, httpx2.AsyncClient]]:
     fake_settings = FakeSettings(
@@ -49,6 +52,7 @@ async def fake_and_gateway(
             keys=StaticKeys(),
             usage_sink=usage or MemorySink(),
             limiter=limits or MemoryLimiter(),
+            cache=cache or MemoryCache(),
         )
         async with (
             running_server(gateway_app) as gateway_url,
@@ -75,6 +79,7 @@ async def fake_backup_and_gateway(
             keys=StaticKeys(),
             usage_sink=usage,
             limiter=MemoryLimiter(),
+            cache=MemoryCache(),
         )
         async with (
             running_server(gateway_app) as gateway_url,
@@ -260,3 +265,53 @@ async def test_streams_that_break_half_way_open_the_breaker_too() -> None:
     assert fake_after["chat_requests"] == 5
     assert backup_after["chat_requests"] == 1
     assert [entry.status for entry in usage.entries] == ["error"] * 5 + ["ok"]
+
+
+async def test_a_stream_that_broke_is_not_cached() -> None:
+    cache = MemoryCache()
+    async with fake_and_gateway(cache=cache) as (fake, gateway):
+        await fake.put("/_behavior", json={"fail": "cut", "fail_after_tokens": 3})
+        broken = await gateway.post("/v1/chat/completions", json=DETERMINISTIC)
+        await fake.put("/_behavior", json={"fail": "none"})
+        again = await gateway.post("/v1/chat/completions", json=DETERMINISTIC)
+
+    assert json_events(broken.text)[-1]["error"]["code"] == "upstream_error"
+    assert again.headers["x-switchyard-cache"] == "miss"
+    assert len(streamed_text(again.text).split()) == 200
+    assert parse_events(again.text)[-1] == DONE
+
+
+async def test_a_stream_the_client_left_is_not_cached() -> None:
+    usage = MemorySink()
+    cache = MemoryCache()
+    async with fake_and_gateway(usage=usage, cache=cache) as (_, gateway):
+        async with gateway.stream("POST", "/v1/chat/completions", json=DETERMINISTIC) as response:
+            lines = response.aiter_lines()
+            for _ in range(10):
+                await anext(lines)
+
+        async def recorded() -> bool:
+            return len(usage.entries) == 1
+
+        await eventually(recorded, within_seconds=1)
+
+    assert usage.entries[0].status == "cancelled"
+    assert usage.entries[0].cache == "miss"
+    assert cache.answers == {}
+
+
+async def test_a_whole_stream_is_cached_and_replayed() -> None:
+    cache = MemoryCache()
+    async with fake_and_gateway(cache=cache) as (fake, gateway):
+        first = await gateway.post("/v1/chat/completions", json=DETERMINISTIC)
+        again = await gateway.post("/v1/chat/completions", json=DETERMINISTIC)
+        stats = await fake_stats(fake)
+
+    assert (first.headers["x-switchyard-cache"], again.headers["x-switchyard-cache"]) == (
+        "miss",
+        "hit",
+    )
+    assert streamed_text(again.text) == streamed_text(first.text)
+    assert len(streamed_text(again.text).split()) == 200
+    assert parse_events(again.text)[-1] == DONE
+    assert stats["chat_requests"] == 1

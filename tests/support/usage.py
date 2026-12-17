@@ -23,6 +23,8 @@ def usage_entry(**overrides: Any) -> UsageEntry:
         "duration_ms": 50,
         "status": "ok",
         "fallback_used": False,
+        "cache": "bypass",
+        "saved_micro_usd": 0,
         "created_at": datetime.now(UTC),
     }
     return UsageEntry(**{**fields, **overrides})

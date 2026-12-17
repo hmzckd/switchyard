@@ -53,6 +53,7 @@ class UsageRecord(Base):
     __tablename__ = "usage_records"
     __table_args__ = (
         CheckConstraint("status IN ('ok', 'error', 'cancelled', 'limited')", name="status_known"),
+        CheckConstraint("cache IN ('hit', 'miss', 'bypass')", name="cache_known"),
         Index(None, "key_id", "created_at"),
     )
 
@@ -71,4 +72,6 @@ class UsageRecord(Base):
     duration_ms: Mapped[int]
     status: Mapped[str] = mapped_column(String(16))
     fallback_used: Mapped[bool] = mapped_column(server_default=false())
+    cache: Mapped[str] = mapped_column(String(16), server_default="bypass")
+    saved_micro_usd: Mapped[int] = mapped_column(BigInteger, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

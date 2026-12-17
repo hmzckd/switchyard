@@ -35,6 +35,7 @@ class StreamOutcome:
 
 
 FinishHook = Callable[[StreamOutcome], Awaitable[None]]
+ChunkHook = Callable[[Chunk], None]
 
 
 def is_visible(chunk: Chunk) -> bool:
@@ -68,6 +69,7 @@ class StreamRelay:
         alias: str,
         target: str,
         on_finish: FinishHook | None = None,
+        on_chunk: ChunkHook | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.provider = provider
@@ -78,6 +80,7 @@ class StreamRelay:
         self.alias = alias
         self.target = target
         self.on_finish = on_finish
+        self.on_chunk = on_chunk
         self.finished = False
         self.clock = clock
         self.started = clock()
@@ -94,6 +97,8 @@ class StreamRelay:
                 chunk = await anext(self.upstream)
         except TimeoutError as error:
             raise UpstreamTimeoutError(self.provider, "the stream stopped") from error
+        if self.on_chunk is not None:
+            self.on_chunk(chunk)
         if chunk.get("usage"):
             self.outcome.usage = Usage.model_validate(chunk["usage"])
         self.outcome.output_characters += visible_characters(chunk)

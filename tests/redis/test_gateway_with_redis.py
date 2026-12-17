@@ -15,6 +15,7 @@ from switchyard.limits.redis_limiter import RedisLimiter
 from tests.support.catalog import fake_catalog
 from tests.support.clock import Clock
 from tests.support.keys import TEST_KEY, StaticKeys, auth, key_record, make_settings
+from tests.support.sse import streamed_text
 from tests.support.usage import MemorySink
 
 CHAT: dict[str, Any] = {
@@ -96,3 +97,17 @@ async def test_two_answers_at_once_cannot_reserve_more_than_the_daily_budget(
     answered = [r for r in (first, second, after) if r.status_code == 200]
     [key] = await redis.keys(f"sy:tok:{caller.id}:*")
     assert await redis.get(key) == str(sum(r.json()["usage"]["total_tokens"] for r in answered))
+
+
+async def test_a_repeated_question_is_answered_from_redis(redis_url: str, redis: Redis) -> None:
+    question = {**CHAT, "temperature": 0}
+
+    async with gateway(redis_url) as client:
+        miss = await client.post("/v1/chat/completions", json=question)
+        hit = await client.post("/v1/chat/completions", json={**question, "stream": True})
+
+    assert miss.headers["x-switchyard-cache"] == "miss"
+    assert hit.headers["x-switchyard-cache"] == "hit"
+    assert streamed_text(hit.text) == miss.json()["choices"][0]["message"]["content"]
+    [key] = await redis.keys(f"sy:cache:{CALLER.id}:*")
+    assert 3590 < await redis.ttl(key) <= 3600

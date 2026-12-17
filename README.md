@@ -123,11 +123,11 @@ Database tables are created and changed only by Alembic migrations in `migration
 
 ### Usage and cost
 
-Every request that reaches a provider leaves one row in `usage_records`: key, alias, provider and model, prompt and
-completion tokens, cost, time to first token, duration, status (`ok`, `error`, `cancelled`) and `fallback_used`. The
-provider and model are those of the target that answered, or of the last one tried (the first one when every target
-was skipped). A request refused by a rate limit
-leaves a row with status `limited` and no tokens.
+Every request that reaches a provider or is answered from the cache leaves one row in `usage_records`: key, alias,
+provider and model, prompt and completion tokens, cost, time to first token, duration, status (`ok`, `error`,
+`cancelled`), `fallback_used`, `cache` (`hit`, `miss`, `bypass`) and `saved_micro_usd`. The provider and model are
+those of the target that answered, or of the last one tried (the first one when every target was skipped). A request
+refused by a rate limit leaves a row with status `limited` and no tokens.
 
 - **Prices** live in `config/models.yaml` under `prices`, per provider and model, in US dollars per million tokens.
   A target without a price stops the gateway from starting. Local models cost `0`; each one also has a `reference`
@@ -151,8 +151,8 @@ curl "http://127.0.0.1:8700/admin/usage?group_by=model&from=2026-12-01" \
 ```
 
 `group_by` is `day` (UTC) or `model`; `key_id`, `from` (inclusive) and `to` (exclusive) narrow the report. Each line has
-request, error, cancelled, limited, fallback and estimated counts, token totals, `cost_usd` and `reference_cost_usd` (decimal
-strings), plus a `total` line.
+request, error, cancelled, limited, fallback, cache hit and estimated counts, token totals, `cost_usd`,
+`reference_cost_usd` and `saved_usd` (decimal strings), plus a `total` line.
 
 ### Rate limits
 
@@ -266,6 +266,39 @@ fails.
   time spent on targets that failed.
 
 See [ADR 0004](docs/adr/0004-fall-back-before-the-first-token-with-a-breaker-per-target.md).
+
+### Exact cache
+
+A chat request asked again word for word is answered from Redis, without calling a provider:
+
+```bash
+curl -i http://127.0.0.1:8700/v1/chat/completions \
+  -H "authorization: Bearer $SWITCHYARD_KEY" \
+  -H "content-type: application/json" \
+  -d '{"model": "cloud-sim", "messages": [{"role": "user", "content": "hello"}], "temperature": 0}'
+```
+
+The first call answers with `x-switchyard-cache: miss`, the second with `x-switchyard-cache: hit` and the same text.
+
+- **Only `temperature: 0`.** With any other temperature, or none (the provider's default is above 0), the model is
+  meant to answer differently each time, so a stored answer would be wrong. Requests with `tools`, `functions` or
+  `logprobs` are not cached either, and a client can skip the cache with the request header
+  `x-switchyard-cache: no-store`. These requests answer with `x-switchyard-cache: bypass`.
+- **The key** is `sy:cache:{key_id}:{sha256}`, kept for an hour (`SWITCHYARD_CACHE_TTL_SECONDS`). The SHA-256 covers
+  the alias, the first target with its params, the `max_tokens` the gateway sends, and every request field except
+  `model`, `stream`, `stream_options` and `user`, written as JSON with sorted keys. A field the gateway does not know
+  still changes the key, and so does a new model behind the alias. One key never sees another key's answers.
+- **Only whole answers from the first target are stored.** A stream is stored when it ended normally; a stream that
+  broke or was cancelled, an error, or an answer from a fallback target is not.
+- **Stream or not.** An answer stored from a normal request can be replayed as a stream and the other way round. A
+  replayed stream sends the text a word at a time, ends with `[DONE]`, and carries the usage chunk if the client asked
+  for it. A hit gets a new `id` and `created` time.
+- **Limits and cost.** A hit counts against the minute limit, but it reserves no tokens and takes no stream slot. Its
+  usage row has `cache = hit`, zero tokens and zero cost, and `saved_micro_usd` = the cost of the answer it reused,
+  so `/admin/usage` shows `cache_hits` and `saved_usd`. A hit on a local model saves time, not money: its saved cost is
+  `0`.
+- **When Redis is down** every request is a miss and nothing is stored (fail open, logged once). Two identical
+  requests that arrive together both go to the provider; the cache only helps the ones after them.
 
 ## Checks
 

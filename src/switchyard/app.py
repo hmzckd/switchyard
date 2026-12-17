@@ -9,6 +9,8 @@ from switchyard import __version__
 from switchyard.api import admin, chat, embeddings, health, models, usage
 from switchyard.api.errors import register_error_handlers
 from switchyard.api.request_id import RequestIdMiddleware
+from switchyard.cache.answers import AnswerCache
+from switchyard.cache.redis_cache import RedisCache
 from switchyard.config import Settings, environment
 from switchyard.db.session import create_engine, session_factory
 from switchyard.keys.cache import KeyCache
@@ -75,6 +77,7 @@ def create_app(
     keys: KeyLookup | None = None,
     usage_sink: UsageSink | None = None,
     limiter: Limiter | None = None,
+    cache: AnswerCache | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> FastAPI:
     models_catalog = catalog or load_catalog(settings.models_file, environment())
@@ -100,6 +103,7 @@ def create_app(
         app.state.limiter = limiter or RedisLimiter(
             redis, lease_seconds=settings.upstream_total_timeout_seconds
         )
+        app.state.cache = cache or RedisCache(redis, settings.cache_ttl_seconds)
         recorder.start()
         try:
             async with httpx2.AsyncClient(

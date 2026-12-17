@@ -49,6 +49,9 @@ class Quota:
 
     async def admit(self, tokens: int, stream: bool) -> None:
         await self.count_request()
+        await self.hold(tokens, stream)
+
+    async def hold(self, tokens: int, stream: bool) -> None:
         await self.reserve(tokens)
         if stream:
             await self.open_stream()

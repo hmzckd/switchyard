@@ -10,6 +10,7 @@ from fakeprovider.app import create_app as create_fake_app
 from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
 from switchyard.config import Settings
+from tests.support.cache import MemoryCache
 from tests.support.catalog import fake_catalog
 from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.limits import MemoryLimiter
@@ -60,6 +61,11 @@ def limits() -> MemoryLimiter:
 
 
 @pytest.fixture
+def answers() -> MemoryCache:
+    return MemoryCache()
+
+
+@pytest.fixture
 def upstream(fake_app: FastAPI) -> RecordingTransport:
     return RecordingTransport(ASGITransport(app=fake_app))
 
@@ -71,6 +77,7 @@ def gateway_app(
     keys: StaticKeys,
     usage: MemorySink,
     limits: MemoryLimiter,
+    answers: MemoryCache,
 ) -> FastAPI:
     return create_app(
         settings,
@@ -79,6 +86,7 @@ def gateway_app(
         keys=keys,
         usage_sink=usage,
         limiter=limits,
+        cache=answers,
     )
 
 

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from switchyard.cache.answers import CacheStatus
 from switchyard.usage.cost import estimate_tokens
 
 Status = Literal["ok", "error", "cancelled", "limited"]
@@ -46,6 +47,8 @@ class UsageEntry:
     duration_ms: int
     status: Status
     fallback_used: bool
+    cache: CacheStatus
+    saved_micro_usd: int
     created_at: datetime
 
     @property

@@ -12,6 +12,7 @@ from testcontainers.community.postgres import PostgresContainer
 from switchyard.app import create_app
 from switchyard.db.session import create_engine, session_factory
 from switchyard.keys.store import KeyStore
+from tests.support.cache import MemoryCache
 from tests.support.catalog import fake_catalog
 from tests.support.keys import make_settings
 from tests.support.limits import MemoryLimiter
@@ -53,5 +54,9 @@ def store(engine: AsyncEngine) -> KeyStore:
 def gateway_app(database_url: str, engine: AsyncEngine, upstream: RecordingTransport) -> FastAPI:
     settings = make_settings(database_url=database_url)
     return create_app(
-        settings, catalog=fake_catalog(), upstream_transport=upstream, limiter=MemoryLimiter()
+        settings,
+        catalog=fake_catalog(),
+        upstream_transport=upstream,
+        limiter=MemoryLimiter(),
+        cache=MemoryCache(),
     )

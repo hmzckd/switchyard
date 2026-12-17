@@ -23,11 +23,13 @@ class UsageGroup:
     cancelled: int
     limited: int
     fallbacks: int
+    cache_hits: int
     estimated: int
     prompt_tokens: int
     completion_tokens: int
     cost_micro_usd: int
     reference_cost_micro_usd: int
+    saved_micro_usd: int
 
 
 def bucket(group_by: GroupBy) -> ColumnElement[str]:
@@ -66,11 +68,13 @@ class UsageStore:
                 func.count().filter(UsageRecord.status == "cancelled").label("cancelled"),
                 func.count().filter(UsageRecord.status == "limited").label("limited"),
                 func.count().filter(UsageRecord.fallback_used).label("fallbacks"),
+                func.count().filter(UsageRecord.cache == "hit").label("cache_hits"),
                 func.count().filter(UsageRecord.tokens_estimated).label("estimated"),
                 total(UsageRecord.prompt_tokens).label("prompt_tokens"),
                 total(UsageRecord.completion_tokens).label("completion_tokens"),
                 total(UsageRecord.cost_micro_usd).label("cost_micro_usd"),
                 total(UsageRecord.reference_cost_micro_usd).label("reference_cost_micro_usd"),
+                total(UsageRecord.saved_micro_usd).label("saved_micro_usd"),
             )
             .group_by("bucket")
             .order_by("bucket")

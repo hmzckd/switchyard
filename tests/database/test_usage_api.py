@@ -52,6 +52,34 @@ async def test_requests_through_the_gateway_show_up_in_the_report(client: AsyncC
     assert report["total"]["group"] == "total"
     assert report["total"]["requests"] == 3
     assert report["total"]["fallbacks"] == 0
+    assert report["total"]["cache_hits"] == 0
+    assert report["total"]["saved_usd"] == "0.000000"
+
+
+async def test_a_cache_hit_shows_up_with_the_cost_it_saved(client: AsyncClient) -> None:
+    key = await new_key(client, "cloud-sim")
+    question = {
+        "model": "cloud-sim",
+        "messages": [{"role": "user", "content": "hello"}],
+        "temperature": 0,
+    }
+    miss = await client.post("/v1/chat/completions", json=question, headers=auth(key["key"]))
+    hit = await client.post("/v1/chat/completions", json=question, headers=auth(key["key"]))
+
+    async def both_written() -> bool:
+        requests: int = (await usage(client))["total"]["requests"]
+        return requests == 2
+
+    await eventually(both_written)
+    total = (await usage(client))["total"]
+
+    tokens = miss.json()["usage"]
+    cost = tokens["prompt_tokens"] * 1 + tokens["completion_tokens"] * 5
+    assert hit.headers["x-switchyard-cache"] == "hit"
+    assert total["cache_hits"] == 1
+    assert total["cost_usd"] == f"{cost / 1_000_000:.6f}"
+    assert total["saved_usd"] == f"{cost / 1_000_000:.6f}"
+    assert total["prompt_tokens"] == tokens["prompt_tokens"]
 
 
 async def test_the_report_needs_the_admin_key(client: AsyncClient) -> None:

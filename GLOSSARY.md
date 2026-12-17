@@ -35,3 +35,7 @@
 | **Fallback** | Answering a request from the next target of its alias when the current target fails. Here it happens only before the first token of an answer has been sent. |
 | **Circuit breaker** | A switch per target that stops sending requests to a target after 5 failures in a row (open), lets one trial request through after 30 s (half-open), and starts sending again when the trial succeeds (closed). Named after the electrical breaker that cuts power before the wiring burns. |
 | **Trial request** | The single request a half-open breaker lets through to find out whether its target works again. |
+| **Exact cache** | Answers kept in Redis for an hour and reused when the same key sends the same request again with `temperature: 0`. "Same" means the same fingerprint, not similar wording; that is the semantic cache. |
+| **Fingerprint** | The SHA-256 of a request written as JSON with sorted keys, minus the fields that cannot change the answer (`stream`, `user`). Two requests with the same fingerprint must get the same answer. |
+| **Cache hit / miss / bypass** | `hit`: the answer came from the cache. `miss`: the request could be cached but was not there yet, so a provider answered (and the answer was stored). `bypass`: the request may not use the cache at all. |
+| **Saved cost** | What a cache hit would have cost if it had gone to the provider: the cost of the answer it reused. |

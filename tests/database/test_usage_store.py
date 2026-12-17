@@ -94,6 +94,42 @@ async def test_answers_from_a_backup_target_are_counted_as_fallbacks(
     assert lines["backup/sim-small"].fallbacks == 1
 
 
+async def test_cache_hits_and_the_cost_they_saved_are_summed(
+    store: KeyStore, usage_store: UsageStore
+) -> None:
+    key_id = await new_key_id(store)
+    await usage_store.insert_many(
+        [
+            usage_entry(key_id=key_id, cache="miss", cost_micro_usd=110),
+            usage_entry(
+                key_id=key_id,
+                cache="hit",
+                prompt_tokens=0,
+                completion_tokens=0,
+                cost_micro_usd=0,
+                reference_cost_micro_usd=0,
+                saved_micro_usd=110,
+            ),
+            usage_entry(
+                key_id=key_id,
+                cache="hit",
+                prompt_tokens=0,
+                completion_tokens=0,
+                cost_micro_usd=0,
+                reference_cost_micro_usd=0,
+                saved_micro_usd=110,
+            ),
+            usage_entry(key_id=key_id),
+        ]
+    )
+
+    [day] = await usage_store.summary("day")
+
+    assert (day.requests, day.cache_hits) == (4, 2)
+    assert day.cost_micro_usd == 220
+    assert day.saved_micro_usd == 220
+
+
 async def test_days_are_counted_in_utc(store: KeyStore, usage_store: UsageStore) -> None:
     key_id = await new_key_id(store)
     late_in_istanbul = datetime.fromisoformat("2026-12-16T01:30:00+03:00")
