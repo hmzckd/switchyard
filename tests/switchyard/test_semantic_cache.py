@@ -9,6 +9,7 @@ from switchyard.keys.secrets import hash_key
 from tests.support.cache import MemoryCache, MemorySemanticStore
 from tests.support.keys import TEST_KEY, StaticKeys, auth, key_record, make_settings
 from tests.support.limits import MemoryLimiter
+from tests.support.metrics import scrape, value
 from tests.support.polling import eventually
 from tests.support.recording import RecordingTransport
 from tests.support.sse import DONE, parse_events, streamed_text
@@ -267,3 +268,17 @@ async def test_a_question_whose_answer_failed_is_not_kept(
     assert response.status_code == 502
     assert embeddings(upstream) == 1
     assert similar.questions == []
+
+
+async def test_the_nearest_distance_of_each_lookup_is_measured(client: AsyncClient) -> None:
+    await ask(client, asked(QUESTION))
+    await ask(client, asked(REWORDED))
+    await ask(client, asked(ONE_WORD_CHANGED))
+
+    text = await scrape(client)
+
+    distance = "switchyard_semantic_distance"
+    assert value(text, f"{distance}_count", alias="faq") == 2
+    assert value(text, f"{distance}_bucket", alias="faq", le="0.02") == 1
+    assert value(text, f"{distance}_bucket", alias="faq", le="0.06") == 1
+    assert value(text, f"{distance}_bucket", alias="faq", le="1.0") == 2

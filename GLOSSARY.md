@@ -45,3 +45,12 @@
 | **False match** | A semantic cache hit for a question that only looks like the stored one ("Istanbul" and "Ankara" weather): the user gets an answer to another question. |
 | **HNSW** | Hierarchical Navigable Small World: the pgvector index that finds near vectors without comparing against every row. It is approximate. |
 | **pgvector** | The PostgreSQL extension that adds the `vector` type, distance operators and vector indexes. |
+| **Metric** | A number the gateway exposes on `/metrics` under a fixed name, such as `switchyard_requests_total`. |
+| **Label** | A name and value attached to a metric (`alias="chat-fast"`). Each combination of label values is its own time series. |
+| **Counter** | A metric that only goes up, such as requests or tokens. It restarts from zero when the process restarts; `rate()` and `increase()` in Prometheus see the reset and keep counting. |
+| **Gauge** | A metric that goes up and down and shows a current state, such as open streams or whether a breaker is open. |
+| **Histogram** | A metric that counts observations in buckets (`le="0.5"`: at most 0.5 seconds) and keeps their sum and count, so percentiles can be estimated later. |
+| **Percentile** | The value a given share of observations stays under: p95 time to first token is the time 95 out of 100 requests were faster than. It shows the slow tail that an average hides. |
+| **Cardinality** | The number of time series a metric produces: every combination of its label values. Labels with an open-ended list of values, such as API keys, make it grow without limit. |
+| **Scrape** | Prometheus reading `/metrics` on a schedule (every 5 seconds here) and storing the values with a timestamp. |
+| **Dashboard** | A Grafana page of panels, each one a query to Prometheus or PostgreSQL drawn as a graph, number or table. |

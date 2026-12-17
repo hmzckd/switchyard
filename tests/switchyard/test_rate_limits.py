@@ -7,6 +7,7 @@ from httpx2 import AsyncClient
 from switchyard.keys.secrets import hash_key
 from tests.support.keys import TEST_KEY, StaticKeys, key_record
 from tests.support.limits import MemoryLimiter
+from tests.support.metrics import scrape, value
 from tests.support.polling import eventually
 from tests.support.recording import RecordingTransport
 from tests.support.usage import MemorySink
@@ -152,3 +153,20 @@ async def test_the_openai_library_sees_a_rate_limit_error(
 
     assert refused.value.code == "requests_per_minute"
     assert refused.value.response.headers["retry-after"] == "30"
+
+
+async def test_a_refused_request_is_counted_as_limited_in_the_metrics(
+    client: AsyncClient, keys: StaticKeys, usage: MemorySink
+) -> None:
+    limit_caller(keys, rpm_limit=1)
+    await client.post("/v1/chat/completions", json=CHAT)
+    await client.post("/v1/chat/completions", json=CHAT)
+
+    async def both_recorded() -> bool:
+        return len(usage.entries) == 2
+
+    await eventually(both_recorded)
+    text = await scrape(client)
+    target = {"alias": "cloud-sim", "provider": "fake", "model": "sim-large"}
+    assert value(text, "switchyard_requests_total", **target, status="ok") == 1
+    assert value(text, "switchyard_requests_total", **target, status="limited") == 1

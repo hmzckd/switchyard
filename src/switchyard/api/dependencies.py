@@ -5,6 +5,7 @@ from fastapi import Depends, Request
 from switchyard.cache.answers import AnswerCache
 from switchyard.cache.semantic import SemanticCache
 from switchyard.routing.router import Router
+from switchyard.usage.metrics import Metrics
 from switchyard.usage.recorder import UsageRecorder
 
 
@@ -33,8 +34,14 @@ def get_usage(request: Request) -> UsageRecorder:
     return usage
 
 
+def get_metrics(request: Request) -> Metrics:
+    metrics: Metrics = request.app.state.metrics
+    return metrics
+
+
 RouterDep = Annotated[Router, Depends(get_router)]
 UsageDep = Annotated[UsageRecorder, Depends(get_usage)]
 RequestIdDep = Annotated[str, Depends(get_request_id)]
 CacheDep = Annotated[AnswerCache, Depends(get_cache)]
 SemanticDep = Annotated[SemanticCache, Depends(get_semantic)]
+MetricsDep = Annotated[Metrics, Depends(get_metrics)]

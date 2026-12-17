@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from switchyard import __version__
 from switchyard.api import admin, chat, embeddings, health, models, usage
+from switchyard.api import metrics as metrics_api
 from switchyard.api.errors import register_error_handlers
 from switchyard.api.request_id import RequestIdMiddleware
 from switchyard.cache.answers import AnswerCache
@@ -25,6 +26,7 @@ from switchyard.providers.openai_compat import OpenAICompatibleProvider
 from switchyard.routing.catalog import Catalog, CatalogError, load_catalog
 from switchyard.routing.router import Router
 from switchyard.streaming import StreamTimeouts
+from switchyard.usage.metrics import Metrics
 from switchyard.usage.recorder import UsageRecorder, UsageSink
 from switchyard.usage.store import UsageStore
 
@@ -85,7 +87,7 @@ def check_semantic_cache(catalog: Catalog, settings: Settings) -> None:
 
 
 def build_semantic_cache(
-    catalog: Catalog, settings: Settings, router: Router, store: SemanticStore
+    catalog: Catalog, settings: Settings, router: Router, store: SemanticStore, metrics: Metrics
 ) -> SemanticCache:
     embedder = RouterEmbedder(
         router, settings.semantic_cache_embedding_alias, settings.semantic_cache_instruction
@@ -97,6 +99,7 @@ def build_semantic_cache(
         max_distance=settings.semantic_cache_max_distance,
         timeout_seconds=settings.semantic_cache_timeout_seconds,
         ttl_seconds=settings.cache_ttl_seconds,
+        observe_distance=metrics.nearest_distance,
     )
 
 
@@ -123,17 +126,22 @@ def create_app(
         app.state.keys = KeyCache(keys or store, settings.key_cache_seconds)
         usage_store = UsageStore(sessions)
         app.state.usage_store = usage_store
+        metrics = Metrics()
+        app.state.metrics = metrics
         recorder = UsageRecorder(
             usage_sink or usage_store.insert_many,
             queue_size=settings.usage_queue_size,
             batch_size=settings.usage_batch_size,
             flush_seconds=settings.usage_flush_seconds,
             shutdown_seconds=settings.usage_shutdown_seconds,
+            observe=metrics.observe,
         )
         app.state.usage = recorder
         redis = connect(settings.redis_url, settings.redis_timeout_seconds)
         app.state.limiter = limiter or RedisLimiter(
-            redis, lease_seconds=settings.upstream_total_timeout_seconds
+            redis,
+            lease_seconds=settings.upstream_total_timeout_seconds,
+            on_fail_open=metrics.redis_failed,
         )
         app.state.cache = cache or RedisCache(redis, settings.cache_ttl_seconds)
         recorder.start()
@@ -145,11 +153,13 @@ def create_app(
             ) as client:
                 router = build_router(models_catalog, settings, client, clock)
                 app.state.router = router
+                metrics.watch(router)
                 app.state.semantic = build_semantic_cache(
                     models_catalog,
                     settings,
                     router,
                     semantic_store or PostgresSemanticStore(sessions),
+                    metrics,
                 )
                 yield
         finally:
@@ -162,6 +172,7 @@ def create_app(
     app.add_middleware(RequestIdMiddleware)
     register_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(metrics_api.router)
     app.include_router(chat.router)
     app.include_router(embeddings.router)
     app.include_router(models.router)

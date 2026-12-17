@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from switchyard.usage.entries import UsageEntry
@@ -25,8 +25,10 @@ class UsageRecorder:
         flush_seconds: float = 1.0,
         retry_seconds: float = 1.0,
         shutdown_seconds: float = 10.0,
+        observe: Callable[[UsageEntry], None] | None = None,
     ) -> None:
         self.sink = sink
+        self.observe = observe
         self.queue: asyncio.Queue[UsageEntry | None] = asyncio.Queue(queue_size)
         self.batch_size = batch_size
         self.flush_seconds = flush_seconds
@@ -40,6 +42,8 @@ class UsageRecorder:
         self.task = asyncio.create_task(self.run(), name="usage-writer")
 
     async def record(self, entry: UsageEntry) -> None:
+        if self.observe is not None:
+            self.observe(entry)
         self.unwritten += 1
         await asyncio.shield(self.queue.put(entry))
 

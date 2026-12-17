@@ -9,6 +9,7 @@ dependencies = [
     "fastapi>=0.168",
     "httpx2>=2.18",
     "pgvector>=0.5.1",
+    "prometheus-client>=0.27.0",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16",
     "python-dotenv>=1.2.4",

@@ -15,6 +15,8 @@ from tests.support.clock import Clock
 from tests.support.hosts import Hosts
 from tests.support.keys import StaticKeys
 from tests.support.limits import MemoryLimiter
+from tests.support.metrics import scrape, value
+from tests.support.polling import eventually
 from tests.support.sse import DONE, parse_events, streamed_text
 from tests.support.usage import MemorySink
 
@@ -282,3 +284,26 @@ async def test_an_answer_from_the_backup_is_not_cached(
     assert from_primary.headers["x-switchyard-provider"] == "fake"
     assert from_primary.headers["x-switchyard-cache"] == "miss"
     assert len(answers.answers) == 1
+
+
+async def test_answers_from_the_backup_and_an_open_breaker_show_in_the_metrics(
+    client: AsyncClient, fake: AsyncClient, usage: MemorySink
+) -> None:
+    await fail(fake)
+    primary = {"provider": "fake", "model": "sim-large"}
+    before = value(await scrape(client), "switchyard_breaker_open", **primary)
+
+    for _ in range(6):
+        await client.post("/v1/chat/completions", json=CHAT)
+
+    async def recorded() -> bool:
+        return len(usage.entries) == 6
+
+    await eventually(recorded)
+    text = await scrape(client)
+    backup = {"alias": "with-backup", "provider": "backup", "model": "sim-small"}
+    assert value(text, "switchyard_fallback_total", **backup) == 6
+    assert value(text, "switchyard_requests_total", **backup, status="ok") == 6
+    assert before == 0
+    assert value(text, "switchyard_breaker_open", **primary) == 1
+    assert value(text, "switchyard_breaker_open", provider="backup", model="sim-small") == 0

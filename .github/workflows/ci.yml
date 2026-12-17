@@ -27,5 +27,8 @@ jobs:
       - name: Type check
         run: uv run mypy
 
+      - name: Compose file
+        run: docker compose config --quiet
+
       - name: Tests
         run: uv run pytest

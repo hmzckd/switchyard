@@ -17,12 +17,13 @@ drives the tests, CI and load tests.
 | Language | Python 3.14, uv |
 | Web | FastAPI, Pydantic, uvicorn |
 | Data | PostgreSQL 18 with pgvector, SQLAlchemy (async), Alembic, Redis 8 |
+| Observability | Prometheus (prometheus-client), Grafana |
 | Quality | pytest, Testcontainers, ruff, mypy (strict) |
 
 ## Run locally
 
 1. Install [uv](https://docs.astral.sh/uv/) and Docker.
-2. Start PostgreSQL and Redis:
+2. Start PostgreSQL, Redis, Prometheus and Grafana:
 
    ```bash
    docker compose up -d
@@ -343,6 +344,56 @@ x-switchyard-cache-distance: 0.0517
   embedded question, for models that expect an instruction.
 
 See [ADR 0005](docs/adr/0005-match-single-questions-by-embedding-distance-in-postgres.md).
+
+### Metrics
+
+`GET /metrics` serves the gateway's metrics in the Prometheus text format. It needs no key, so keep port 8700
+private. Every request that reaches the router is counted once it ends, including requests refused by a limit or
+answered from the cache; requests refused before that (no key, unknown alias, invalid body) are not.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `switchyard_requests_total` | counter | alias, provider, model, status (`ok`, `error`, `cancelled`, `limited`) |
+| `switchyard_request_duration_seconds` | histogram | alias, provider, model, status |
+| `switchyard_ttft_seconds` | histogram | alias, provider, model (streamed answers only) |
+| `switchyard_tokens_total` | counter | alias, provider, model, direction (`prompt`, `completion`) |
+| `switchyard_cache_total` | counter | alias, result (`hit`, `semantic-hit`, `miss`, `bypass`) |
+| `switchyard_fallback_total` | counter | alias, provider, model of the target that answered |
+| `switchyard_open_streams` | gauge | alias |
+| `switchyard_breaker_open` | gauge | provider, model (1 while open or trying again) |
+| `switchyard_limiter_fail_open_total` | counter | none |
+| `switchyard_semantic_distance` | histogram | alias |
+
+The `process_*` and `python_*` metrics of the gateway process are included as well (memory and CPU only on Linux).
+
+- **No key in the labels.** Prometheus keeps one time series per label combination. Aliases, models and statuses are
+  a short fixed list; API keys keep growing, and every key would multiply every series. Cost and tokens per key come
+  from the `usage_records` table instead, and the Grafana dashboard reads them from PostgreSQL.
+- **Histograms, not averages.** A histogram counts how many requests fell into each bucket (`le="0.5"`: at most half a
+  second). Prometheus estimates percentiles from the buckets, for example the p95 time to first token per alias:
+
+  ```promql
+  histogram_quantile(0.95, sum by (alias, le) (rate(switchyard_ttft_seconds_bucket[5m])))
+  ```
+
+  The estimate is only as fine as the buckets: a p95 between the 0.25 s and 0.5 s buckets is interpolated inside that
+  range. The buckets go from 50 ms (a warm local model) to 120 s (a cold start on a slow machine).
+- **Open streams** counts streams relayed from a provider. A cache hit replayed as a stream is not counted. A stream
+  leaves the gauge when it ends, fails or the client disconnects.
+- **Semantic distance** records the distance to the nearest stored question on every semantic cache lookup, hit or
+  not, so the dashboard shows how close questions come to `SWITCHYARD_SEMANTIC_CACHE_MAX_DISTANCE`.
+
+`docker compose up -d` also starts Prometheus on <http://127.0.0.1:9095> (it reads `/metrics` every 5 seconds) and
+Grafana on <http://127.0.0.1:3010>, which opens the Switchyard dashboard without a login. The anonymous Grafana user
+is an admin, which is fine on your own machine only. The dashboard (`deploy/grafana/dashboards/switchyard.json`) has
+rows for traffic, latency and tokens, the cache, resilience (fallbacks, skipped limit checks, breakers) and cost per
+API key and model from PostgreSQL.
+
+Prometheus runs in a container and reaches the gateway through `host.docker.internal:8700`. On Linux that address is
+the Docker bridge, not `127.0.0.1`, so start the gateway with `SWITCHYARD_HOST=0.0.0.0` there (on a trusted network
+only, the gateway is then reachable from other machines).
+
+See [ADR 0006](docs/adr/0006-label-metrics-by-model-and-read-cost-per-key-from-postgres.md).
 
 ## Checks
 

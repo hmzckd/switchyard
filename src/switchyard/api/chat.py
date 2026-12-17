@@ -5,7 +5,14 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from switchyard.api.auth import CallerDep
-from switchyard.api.dependencies import CacheDep, RequestIdDep, RouterDep, SemanticDep, UsageDep
+from switchyard.api.dependencies import (
+    CacheDep,
+    MetricsDep,
+    RequestIdDep,
+    RouterDep,
+    SemanticDep,
+    UsageDep,
+)
 from switchyard.api.limits import LimiterDep, Quota
 from switchyard.cache.answers import wants_cache
 from switchyard.cache.fingerprint import fingerprint
@@ -48,6 +55,7 @@ async def chat_completions(
     limiter: LimiterDep,
     cache: CacheDep,
     similar: SemanticDep,
+    metrics: MetricsDep,
     request_id: RequestIdDep,
 ) -> Response:
     route = routes.route(body.model, "chat", caller.allowed_aliases)
@@ -120,7 +128,7 @@ async def chat_completions(
             await quota.release((await meter.finish("error")).tokens)
             raise
         return StreamingResponse(
-            relay.events(),
+            metrics.relayed(route.alias, relay.events()),
             media_type="text/event-stream",
             headers={**candidate.headers(), **headers, "cache-control": "no-cache"},
             background=BackgroundTask(relay.close),

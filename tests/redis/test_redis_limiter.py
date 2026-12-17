@@ -240,7 +240,10 @@ async def test_requests_pass_quickly_when_redis_is_unreachable(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     client = connect(f"redis://127.0.0.1:{unused_port()}/0", timeout_seconds=0.5)
-    limiter = RedisLimiter(client, lease_seconds=LEASE_SECONDS)
+    skipped: list[None] = []
+    limiter = RedisLimiter(
+        client, lease_seconds=LEASE_SECONDS, on_fail_open=lambda: skipped.append(None)
+    )
     key_id = uuid.uuid7()
     started = time.perf_counter()
 
@@ -256,6 +259,7 @@ async def test_requests_pass_quickly_when_redis_is_unreachable(
     assert opened is None
     assert time.perf_counter() - started < 1
     assert limiter.fail_open_total == 5
+    assert len(skipped) == 5
     [warning] = caplog.records
     assert "unreachable" in warning.getMessage()
     await client.aclose()

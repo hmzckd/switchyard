@@ -15,6 +15,7 @@ from tests.support.cache import MemoryCache
 from tests.support.catalog import catalog_with_backup, fake_catalog
 from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.limits import MemoryLimiter
+from tests.support.metrics import scrape, value
 from tests.support.polling import eventually
 from tests.support.servers import running_server
 from tests.support.sse import DONE, json_events, parse_events, streamed_text
@@ -315,3 +316,37 @@ async def test_a_whole_stream_is_cached_and_replayed() -> None:
     assert len(streamed_text(again.text).split()) == 200
     assert parse_events(again.text)[-1] == DONE
     assert stats["chat_requests"] == 1
+
+
+async def open_streams(gateway: httpx2.AsyncClient) -> float:
+    return value(await scrape(gateway), "switchyard_open_streams", alias="cloud-sim")
+
+
+async def test_a_stream_the_client_left_is_no_longer_counted_as_open() -> None:
+    usage = MemorySink()
+    async with fake_and_gateway(usage=usage) as (_, gateway):
+        async with gateway.stream("POST", "/v1/chat/completions", json=CHAT) as response:
+            lines = response.aiter_lines()
+            for _ in range(10):
+                await anext(lines)
+            while_open = await open_streams(gateway)
+
+        async def recorded() -> bool:
+            return len(usage.entries) == 1
+
+        await eventually(recorded, within_seconds=1)
+        await asyncio.sleep(0.1)
+        after = await open_streams(gateway)
+
+    assert usage.entries[0].status == "cancelled"
+    assert while_open == 1
+    assert after == 0
+
+
+async def test_a_finished_stream_is_no_longer_counted_as_open() -> None:
+    async with fake_and_gateway() as (_, gateway):
+        response = await gateway.post("/v1/chat/completions", json=CHAT)
+        after = await open_streams(gateway)
+
+    assert parse_events(response.text)[-1] == DONE
+    assert after == 0

@@ -2,7 +2,7 @@ import asyncio
 import logging
 import math
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -118,8 +118,10 @@ class SemanticCache:
         max_distance: float,
         timeout_seconds: float,
         ttl_seconds: int,
+        observe_distance: Callable[[str, float], None] | None = None,
     ) -> None:
         self.embedder = embedder
+        self.observe_distance = observe_distance
         self.store = store
         self.aliases = frozenset(aliases)
         self.max_distance = max_distance
@@ -155,6 +157,8 @@ class SemanticCache:
             self.unavailable(error)
             return None
         self.available()
+        if match is not None and self.observe_distance is not None:
+            self.observe_distance(question.alias, match.distance)
         if match is None or match.distance > self.max_distance:
             nearest = "none" if match is None else f"{match.distance:.4f}"
             logger.info(

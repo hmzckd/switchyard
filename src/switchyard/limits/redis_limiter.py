@@ -49,10 +49,12 @@ class RedisLimiter:
         client: Redis,
         lease_seconds: float,
         clock: Callable[[], float] = time.time,
+        on_fail_open: Callable[[], None] | None = None,
     ) -> None:
         self.client = client
         self.lease_seconds = lease_seconds
         self.clock = clock
+        self.on_fail_open = on_fail_open
         self.reserve_tokens_script = client.register_script(RESERVE_TOKENS)
         self.open_stream_script = client.register_script(OPEN_STREAM)
         self.fail_open_total = 0
@@ -135,6 +137,8 @@ class RedisLimiter:
             result = await operation
         except (RedisError, OSError) as error:
             self.fail_open_total += 1
+            if self.on_fail_open is not None:
+                self.on_fail_open()
             if not self.failing:
                 self.failing = True
                 logger.warning("Redis is unreachable, requests pass without limits: %s", error)
