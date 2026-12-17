@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from switchyard.openai.schemas import EmbeddingUsage, Usage
-from switchyard.routing.router import Route
+from switchyard.routing.router import Candidate, Route
 from switchyard.streaming import StreamOutcome
 from switchyard.usage.cost import cost_micro_usd
 from switchyard.usage.entries import Status, UsageEntry, count_tokens
@@ -35,11 +35,15 @@ class Meter:
     ) -> None:
         self.recorder = recorder
         self.route = route
+        self.candidate = route.candidates[0]
         self.key_id = key_id
         self.request_id = request_id
         self.prompt_characters = prompt_characters
         self.clock = clock
         self.started = clock()
+
+    def use(self, candidate: Candidate) -> None:
+        self.candidate = candidate
 
     async def finish(
         self,
@@ -50,13 +54,13 @@ class Meter:
     ) -> UsageEntry:
         produced = status == "ok" or ttft_seconds is not None or output_characters > 0
         tokens = count_tokens(reported(usage), self.prompt_characters, output_characters, produced)
-        price = self.route.price
+        price = self.candidate.price
         entry = UsageEntry(
             request_id=self.request_id,
             key_id=self.key_id,
             alias=self.route.alias,
-            provider=self.route.target.provider,
-            model=self.route.target.model,
+            provider=self.candidate.target.provider,
+            model=self.candidate.target.model,
             prompt_tokens=tokens.prompt,
             completion_tokens=tokens.completion,
             tokens_estimated=tokens.estimated,
@@ -67,6 +71,7 @@ class Meter:
             ttft_ms=None if ttft_seconds is None else round(ttft_seconds * 1000),
             duration_ms=round((self.clock() - self.started) * 1000),
             status=status,
+            fallback_used=self.candidate is not self.route.candidates[0],
             created_at=datetime.now(UTC),
         )
         await self.recorder.record(entry)

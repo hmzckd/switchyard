@@ -22,6 +22,7 @@ def usage_entry(**overrides: Any) -> UsageEntry:
         "ttft_ms": 5,
         "duration_ms": 50,
         "status": "ok",
+        "fallback_used": False,
         "created_at": datetime.now(UTC),
     }
     return UsageEntry(**{**fields, **overrides})

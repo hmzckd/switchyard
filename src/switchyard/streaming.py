@@ -3,7 +3,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from switchyard.errors import from_upstream
@@ -20,6 +20,9 @@ class StreamTimeouts:
     first_token: float
     idle: float
     total: float
+
+    def after(self, seconds: float) -> StreamTimeouts:
+        return replace(self, total=self.total - seconds)
 
 
 @dataclass
@@ -106,11 +109,8 @@ class StreamRelay:
                     return
         except StopAsyncIteration:
             return
-        except UpstreamError as error:
-            self.outcome.status = "failed"
-            self.outcome.error_code = from_upstream(error).code
+        except UpstreamError:
             await self.close()
-            await self.finish()
             raise
 
     async def events(self) -> AsyncGenerator[str]:

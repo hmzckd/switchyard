@@ -1,3 +1,5 @@
+import time
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
@@ -5,8 +7,11 @@ from starlette.background import BackgroundTask
 from switchyard.api.auth import CallerDep
 from switchyard.api.dependencies import RequestIdDep, RouterDep, UsageDep
 from switchyard.api.limits import LimiterDep, Quota
-from switchyard.openai.schemas import ChatCompletionRequest
+from switchyard.errors import GatewayError
+from switchyard.openai.schemas import ChatCompletion, ChatCompletionRequest
 from switchyard.providers.errors import UpstreamError
+from switchyard.routing.fallback import first_answer
+from switchyard.routing.router import Candidate
 from switchyard.streaming import StreamOutcome, StreamRelay
 from switchyard.usage.cost import estimate_tokens
 from switchyard.usage.meter import Meter
@@ -24,44 +29,67 @@ async def chat_completions(
     request_id: RequestIdDep,
 ) -> Response:
     route = routes.route(body.model, "chat", caller.allowed_aliases)
-    upstream_body = route.chat_body(body)
+    max_tokens = route.allowed_tokens(body)
     prompt_characters = body.prompt_characters()
     meter = Meter(usage, route, caller.id, request_id, prompt_characters)
     quota = Quota(limiter, caller, request_id, meter)
-    await quota.admit(
-        estimate_tokens(prompt_characters) + upstream_body["max_tokens"], stream=body.stream
-    )
-    headers = {**route.headers(), **quota.headers}
+    await quota.admit(estimate_tokens(prompt_characters) + max_tokens, stream=body.stream)
 
     if body.stream:
+        started = time.monotonic()
 
-        async def stream_finished(outcome: StreamOutcome) -> None:
-            entry = await meter.stream_finished(outcome)
-            await quota.release(entry.tokens)
+        async def open_stream(candidate: Candidate) -> StreamRelay:
+            meter.use(candidate)
 
-        relay = StreamRelay(
-            provider=route.provider.name,
-            upstream=route.provider.stream_chat_completion(upstream_body, request_id),
-            timeouts=route.timeouts,
-            client_wants_usage=body.wants_usage(),
-            request_id=request_id,
-            alias=route.alias,
-            target=route.label,
-            on_finish=stream_finished,
-        )
-        await relay.open()
+            async def stream_finished(outcome: StreamOutcome) -> None:
+                if outcome.status == "failed":
+                    candidate.breaker.failed()
+                else:
+                    candidate.breaker.succeeded()
+                entry = await meter.stream_finished(outcome)
+                await quota.release(entry.tokens)
+
+            relay = StreamRelay(
+                provider=candidate.provider.name,
+                upstream=candidate.provider.stream_chat_completion(
+                    route.chat_body(body, candidate), request_id
+                ),
+                timeouts=candidate.timeouts.after(time.monotonic() - started),
+                client_wants_usage=body.wants_usage(),
+                request_id=request_id,
+                alias=route.alias,
+                target=candidate.label,
+                on_finish=stream_finished,
+            )
+            await relay.open()
+            return relay
+
+        try:
+            candidate, relay = await first_answer(route, open_stream, request_id)
+        except UpstreamError, GatewayError:
+            await quota.release((await meter.finish("error")).tokens)
+            raise
         return StreamingResponse(
             relay.events(),
             media_type="text/event-stream",
-            headers={**headers, "cache-control": "no-cache"},
+            headers={**candidate.headers(), **quota.headers, "cache-control": "no-cache"},
             background=BackgroundTask(relay.close),
         )
 
+    async def complete(candidate: Candidate) -> ChatCompletion:
+        meter.use(candidate)
+        return await candidate.provider.chat_completion(
+            route.chat_body(body, candidate), request_id
+        )
+
     try:
-        completion = await route.provider.chat_completion(upstream_body, request_id)
-    except UpstreamError:
+        candidate, completion = await first_answer(route, complete, request_id)
+    except UpstreamError, GatewayError:
         await quota.release((await meter.finish("error")).tokens)
         raise
+    candidate.breaker.succeeded()
     entry = await meter.finish("ok", completion.usage, completion.output_characters())
     await quota.release(entry.tokens)
-    return JSONResponse(completion.model_dump(exclude_unset=True), headers=headers)
+    return JSONResponse(
+        completion.model_dump(exclude_unset=True), headers={**candidate.headers(), **quota.headers}
+    )

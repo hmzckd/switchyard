@@ -77,6 +77,23 @@ async def test_limited_requests_are_counted_on_their_own(
     assert day.cost_micro_usd == 110
 
 
+async def test_answers_from_a_backup_target_are_counted_as_fallbacks(
+    store: KeyStore, usage_store: UsageStore
+) -> None:
+    key_id = await new_key_id(store)
+    await usage_store.insert_many(
+        [
+            usage_entry(key_id=key_id),
+            usage_entry(key_id=key_id, provider="backup", model="sim-small", fallback_used=True),
+        ]
+    )
+
+    lines = {line.group: line for line in await usage_store.summary("model")}
+
+    assert lines["fake/sim-large"].fallbacks == 0
+    assert lines["backup/sim-small"].fallbacks == 1
+
+
 async def test_days_are_counted_in_utc(store: KeyStore, usage_store: UsageStore) -> None:
     key_id = await new_key_id(store)
     late_in_istanbul = datetime.fromisoformat("2026-12-16T01:30:00+03:00")

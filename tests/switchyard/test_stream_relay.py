@@ -120,7 +120,6 @@ async def test_no_first_token_in_time_fails_before_anything_is_sent() -> None:
         await relay.open()
 
     assert upstream.closed
-    assert relay.outcome.status == "failed"
 
 
 async def test_a_silent_stream_ends_with_a_timeout_error_event() -> None:
@@ -230,12 +229,17 @@ async def test_a_cancelled_stream_reports_how_much_text_was_sent() -> None:
     assert finished.outcomes[0].output_characters >= 6
 
 
-async def test_a_stream_that_fails_before_the_first_token_is_reported() -> None:
+async def test_a_stream_that_fails_before_the_first_token_leaves_the_report_to_the_caller() -> None:
     finished = Finished()
-    relay = reporting_relay(Upstream([role_chunk()], delay=0.2), finished, first_token=0.05)
+    upstream = Upstream([role_chunk()], delay=0.2)
+    relay = reporting_relay(upstream, finished, first_token=0.05)
 
     with pytest.raises(UpstreamTimeoutError):
         await relay.open()
 
-    assert [outcome.status for outcome in finished.outcomes] == ["failed"]
-    assert finished.outcomes[0].output_characters == 0
+    assert upstream.closed
+    assert finished.outcomes == []
+
+
+def test_time_spent_on_a_failed_target_comes_off_the_total() -> None:
+    assert TIMEOUTS.after(2.0) == StreamTimeouts(first_token=1.0, idle=1.0, total=3.0)

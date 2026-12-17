@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 import httpx2
@@ -41,7 +42,12 @@ def default_timeouts(settings: Settings) -> StreamTimeouts:
     )
 
 
-def build_router(catalog: Catalog, settings: Settings, client: httpx2.AsyncClient) -> Router:
+def build_router(
+    catalog: Catalog,
+    settings: Settings,
+    client: httpx2.AsyncClient,
+    clock: Callable[[], float] = time.monotonic,
+) -> Router:
     providers: dict[str, Provider] = {
         name: OpenAICompatibleProvider(
             name=name,
@@ -52,7 +58,14 @@ def build_router(catalog: Catalog, settings: Settings, client: httpx2.AsyncClien
         )
         for name, config in catalog.providers.items()
     }
-    return Router(catalog, providers, default_timeouts(settings))
+    return Router(
+        catalog,
+        providers,
+        default_timeouts(settings),
+        breaker_failures=settings.breaker_failures,
+        breaker_open_seconds=settings.breaker_open_seconds,
+        clock=clock,
+    )
 
 
 def create_app(
@@ -62,6 +75,7 @@ def create_app(
     keys: KeyLookup | None = None,
     usage_sink: UsageSink | None = None,
     limiter: Limiter | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> FastAPI:
     models_catalog = catalog or load_catalog(settings.models_file, environment())
 
@@ -93,7 +107,7 @@ def create_app(
                 timeout=upstream_timeout(settings),
                 limits=UPSTREAM_LIMITS,
             ) as client:
-                app.state.router = build_router(models_catalog, settings, client)
+                app.state.router = build_router(models_catalog, settings, client, clock)
                 yield
         finally:
             await recorder.close()

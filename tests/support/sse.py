@@ -16,5 +16,5 @@ def streamed_text(body: str) -> str:
     return "".join(
         choice["delta"].get("content") or ""
         for event in json_events(body)
-        for choice in event["choices"]
+        for choice in event.get("choices") or []
     )

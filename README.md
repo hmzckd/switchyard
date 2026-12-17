@@ -79,7 +79,7 @@ ordered list of targets (a provider and one of its models):
 | `cloud-sim` | chat | fake provider `sim-large` (stands in for a cloud API), then Ollama `gemma3:4b` |
 | `embed` | embedding | Ollama `qwen3-embedding:0.6b` |
 
-For now the first target serves every request; the later targets are used by fallback (coming in a later step).
+The first target serves a request; the next ones take over when it fails (see [Fallback](#fallback)).
 Each target may add default request fields (`params`, for example `reasoning_effort: "none"`), which the client can
 override. Each chat alias has a `max_tokens` cap (1024): a request without `max_tokens` gets the cap, and a request
 above it is refused with `400`. Provider addresses and keys come from environment variables
@@ -124,8 +124,10 @@ Database tables are created and changed only by Alembic migrations in `migration
 ### Usage and cost
 
 Every request that reaches a provider leaves one row in `usage_records`: key, alias, provider and model, prompt and
-completion tokens, cost, time to first token, duration and status (`ok`, `error`, `cancelled`). A request refused by a
-rate limit leaves a row with status `limited` and no tokens.
+completion tokens, cost, time to first token, duration, status (`ok`, `error`, `cancelled`) and `fallback_used`. The
+provider and model are those of the target that answered, or of the last one tried (the first one when every target
+was skipped). A request refused by a rate limit
+leaves a row with status `limited` and no tokens.
 
 - **Prices** live in `config/models.yaml` under `prices`, per provider and model, in US dollars per million tokens.
   A target without a price stops the gateway from starting. Local models cost `0`; each one also has a `reference`
@@ -149,7 +151,7 @@ curl "http://127.0.0.1:8700/admin/usage?group_by=model&from=2026-12-01" \
 ```
 
 `group_by` is `day` (UTC) or `model`; `key_id`, `from` (inclusive) and `to` (exclusive) narrow the report. Each line has
-request, error, cancelled, limited and estimated counts, token totals, `cost_usd` and `reference_cost_usd` (decimal
+request, error, cancelled, limited, fallback and estimated counts, token totals, `cost_usd` and `reference_cost_usd` (decimal
 strings), plus a `total` line.
 
 ### Rate limits
@@ -215,8 +217,10 @@ completion = client.chat.completions.create(
 
 An unknown alias is `404 model_not_found`. Provider failures come back in the OpenAI error format:
 `400 upstream_rejected_request` when the provider refuses the request itself, `502 upstream_error` when it fails or
-cannot be reached, `504 upstream_timeout` when it does not answer in time. Responses carry `x-request-id`,
-`x-switchyard-provider` and `x-switchyard-model` headers.
+cannot be reached, `504 upstream_timeout` when it does not answer in time, all after every target of the alias has
+been tried. `503 no_available_target` means every target is being skipped for now (see [Fallback](#fallback)).
+Responses carry `x-request-id`, `x-switchyard-provider` and `x-switchyard-model` headers, naming the target that
+answered.
 
 ### Streaming
 
@@ -240,6 +244,28 @@ curl -N http://127.0.0.1:8700/v1/chat/completions \
 - When the client disconnects, the gateway closes the provider connection, so the model stops generating tokens
   nobody will read.
 - Every stream is logged with its outcome, time to first token and token counts.
+
+### Fallback
+
+When a target fails, the request moves to the next target of its alias. With the default catalog, `cloud-sim` is
+answered by the local `gemma3:4b` while the cloud model is down, and `chat-smart` by `gemma3:4b` while `qwen3:8b`
+fails.
+
+- **Which failures:** a connection that cannot be made, a timeout, `5xx`, `429`, an invalid answer, or a stream that
+  breaks before its first token. Other `4xx` answers go to the client as they are, because another target would refuse
+  the same request or hide a configuration mistake. The same target is never asked twice.
+- **Only before the first token.** Once a stream has sent text, a failure ends it with an error event and `[DONE]`;
+  another model would not continue the sentence, it would start a different answer.
+- **Circuit breaker per target:** after 5 failures in a row (`SWITCHYARD_BREAKER_FAILURES`) the target is skipped for
+  30 s (`SWITCHYARD_BREAKER_OPEN_SECONDS`), then one trial request goes to it. Success brings it back; failure skips it
+  for another 30 s. A stream counts as a success or a failure when it ends. Breakers are kept in each instance's
+  memory and logged when they open and close.
+- When every target of an alias is skipped, the answer is `503 no_available_target` with `retry-after` set to the
+  seconds until the next trial, and no provider is called.
+- The first-token and idle limits apply to each target; the 300 s total applies to the whole request, including the
+  time spent on targets that failed.
+
+See [ADR 0004](docs/adr/0004-fall-back-before-the-first-token-with-a-breaker-per-target.md).
 
 ## Checks
 

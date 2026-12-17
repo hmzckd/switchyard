@@ -39,6 +39,9 @@ class Settings(DatabaseSettings):
     upstream_idle_timeout_seconds: float = Field(default=15.0, gt=0)
     upstream_total_timeout_seconds: float = Field(default=300.0, gt=0)
 
+    breaker_failures: int = Field(default=5, ge=1)
+    breaker_open_seconds: float = Field(default=30.0, gt=0)
+
 
 def environment(env_file: str = ENV_FILE) -> dict[str, str]:
     from_file = {key: value for key, value in dotenv_values(env_file).items() if value is not None}

@@ -75,6 +75,16 @@ def rate_limited(code: str, message: str, headers: Mapping[str, str]) -> Gateway
     return GatewayError(429, "requests", code, message, headers=headers)
 
 
+def no_available_target(alias: str, retry_after_seconds: int) -> GatewayError:
+    return GatewayError(
+        503,
+        "server_error",
+        "no_available_target",
+        f"Every target of the model '{alias}' is failing. Try again in {retry_after_seconds} s.",
+        headers={"retry-after": str(retry_after_seconds)},
+    )
+
+
 CLIENT_ERROR_STATUSES = {400, 413, 422}
 
 

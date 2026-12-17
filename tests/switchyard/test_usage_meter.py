@@ -21,12 +21,16 @@ async def sink() -> AsyncIterator[MemorySink]:
     yield MemorySink()
 
 
-async def finish_stream(sink: MemorySink, alias: str, outcome: StreamOutcome) -> None:
+async def finish_stream(
+    sink: MemorySink, alias: str, outcome: StreamOutcome, answered_by: int = 0
+) -> None:
     providers: dict[str, Any] = {"fake": object()}
     router = Router(fake_catalog(), providers, StreamTimeouts(30, 15, 300))
     recorder = UsageRecorder(sink, flush_seconds=60)
     recorder.start()
-    meter = Meter(recorder, router.route(alias, "chat", EVERY_ALIAS), KEY_ID, "req-1", 30)
+    route = router.route(alias, "chat", EVERY_ALIAS)
+    meter = Meter(recorder, route, KEY_ID, "req-1", 30)
+    meter.use(route.candidates[answered_by])
     await meter.stream_finished(outcome)
     await recorder.close()
 
@@ -65,3 +69,16 @@ async def test_a_completed_stream_uses_the_reported_usage(sink: MemorySink) -> N
     assert (entry.prompt_tokens, entry.completion_tokens) == (7, 3)
     assert not entry.tokens_estimated
     assert entry.model == "sim-small"
+    assert not entry.fallback_used
+
+
+async def test_an_answer_from_a_backup_target_is_charged_at_its_price(sink: MemorySink) -> None:
+    usage = Usage(prompt_tokens=7, completion_tokens=3, total_tokens=10)
+    outcome = StreamOutcome(status="completed", ttft_seconds=0.1, usage=usage)
+
+    await finish_stream(sink, "chat-smart", outcome, answered_by=1)
+
+    [entry] = sink.entries
+    assert (entry.provider, entry.model) == ("fake", "sim-large")
+    assert entry.fallback_used
+    assert entry.cost_micro_usd == 7 * 1 + 3 * 5

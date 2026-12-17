@@ -45,6 +45,7 @@ class UsageEntry:
     ttft_ms: int | None
     duration_ms: int
     status: Status
+    fallback_used: bool
     created_at: datetime
 
     @property

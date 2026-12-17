@@ -23,18 +23,33 @@ def router(**fake_provider: Any) -> Router:
     return Router(catalog, providers, DEFAULTS)
 
 
+def chat_body(**fields: Any) -> dict[str, Any]:
+    route = router().route("chat-smart", "chat", ALL)
+    return route.chat_body(chat(**fields), route.candidates[0])
+
+
 def chat(**fields: Any) -> ChatCompletionRequest:
     return ChatCompletionRequest.model_validate(
         {"model": "chat-smart", "messages": [{"role": "user", "content": "hi"}], **fields}
     )
 
 
-def test_an_alias_resolves_to_its_first_target() -> None:
+def test_an_alias_resolves_to_its_targets_in_order() -> None:
     route = router().route("chat-smart", "chat", ALL)
 
     assert route.alias == "chat-smart"
-    assert route.provider.name == "fake"
-    assert route.target.model == "sim-small"
+    assert [c.label for c in route.candidates] == ["fake/sim-small", "fake/sim-large"]
+    assert route.candidates[0].provider.name == "fake"
+
+
+def test_aliases_that_share_a_target_share_its_breaker() -> None:
+    routes = router()
+
+    smart = routes.route("chat-smart", "chat", ALL)
+    cloud = routes.route("cloud-sim", "chat", ALL)
+
+    assert smart.candidates[1].breaker is cloud.candidates[0].breaker
+    assert smart.candidates[0].breaker is not smart.candidates[1].breaker
 
 
 def test_lists_every_alias() -> None:
@@ -79,7 +94,7 @@ def test_an_alias_of_the_other_kind_is_a_400(name: str, kind: Any) -> None:
 
 
 def test_the_body_names_the_real_model_and_adds_the_target_defaults() -> None:
-    body = router().route("chat-smart", "chat", ALL).chat_body(chat(temperature=0.5))
+    body = chat_body(temperature=0.5)
 
     assert body["model"] == "sim-small"
     assert body["reasoning_effort"] == "none"
@@ -87,25 +102,25 @@ def test_the_body_names_the_real_model_and_adds_the_target_defaults() -> None:
 
 
 def test_the_client_can_override_a_target_default() -> None:
-    body = router().route("chat-smart", "chat", ALL).chat_body(chat(reasoning_effort="low"))
+    body = chat_body(reasoning_effort="low")
 
     assert body["reasoning_effort"] == "low"
 
 
 def test_max_tokens_defaults_to_the_alias_cap() -> None:
-    body = router().route("chat-smart", "chat", ALL).chat_body(chat())
+    body = chat_body()
 
     assert body["max_tokens"] == 64
 
 
 def test_a_smaller_max_tokens_is_kept() -> None:
-    body = router().route("chat-smart", "chat", ALL).chat_body(chat(max_tokens=10))
+    body = chat_body(max_tokens=10)
 
     assert body["max_tokens"] == 10
 
 
 def test_max_completion_tokens_is_sent_as_max_tokens() -> None:
-    body = router().route("chat-smart", "chat", ALL).chat_body(chat(max_completion_tokens=10))
+    body = chat_body(max_completion_tokens=10)
 
     assert body["max_tokens"] == 10
     assert "max_completion_tokens" not in body
@@ -114,7 +129,7 @@ def test_max_completion_tokens_is_sent_as_max_tokens() -> None:
 @pytest.mark.parametrize("param", ["max_tokens", "max_completion_tokens"])
 def test_asking_for_more_than_the_cap_is_a_400(param: str) -> None:
     with pytest.raises(GatewayError) as caught:
-        router().route("chat-smart", "chat", ALL).chat_body(chat(**{param: 65}))
+        chat_body(**{param: 65})
 
     assert caught.value.status == 400
     assert caught.value.param == param
@@ -122,9 +137,7 @@ def test_asking_for_more_than_the_cap_is_a_400(param: str) -> None:
 
 
 def test_a_stream_always_asks_the_provider_for_usage() -> None:
-    route = router().route("chat-smart", "chat", ALL)
-
-    body = route.chat_body(chat(stream=True, stream_options={"include_usage": False}))
+    body = chat_body(stream=True, stream_options={"include_usage": False})
 
     assert body["stream_options"] == {"include_usage": True}
 
@@ -132,14 +145,16 @@ def test_a_stream_always_asks_the_provider_for_usage() -> None:
 def test_the_embedding_body_names_the_real_model() -> None:
     request = EmbeddingRequest(model="embed", input=["a", "b"])
 
-    body = router().route("embed", "embedding", ALL).embedding_body(request)
+    route = router().route("embed", "embedding", ALL)
+
+    body = route.embedding_body(request, route.candidates[0])
 
     assert body == {"model": "sim-embed", "input": ["a", "b"]}
 
 
 def test_a_provider_can_wait_longer_for_the_first_token() -> None:
-    assert router().route("chat-smart", "chat", ALL).timeouts == DEFAULTS
+    assert router().route("chat-smart", "chat", ALL).candidates[0].timeouts == DEFAULTS
 
     slow = router(first_token_timeout_seconds=180).route("chat-smart", "chat", ALL)
 
-    assert slow.timeouts == StreamTimeouts(first_token=180, idle=15, total=300)
+    assert slow.candidates[0].timeouts == StreamTimeouts(first_token=180, idle=15, total=300)

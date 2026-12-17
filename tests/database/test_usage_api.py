@@ -51,6 +51,7 @@ async def test_requests_through_the_gateway_show_up_in_the_report(client: AsyncC
     assert lines["fake/sim-small"]["reference_cost_usd"] != "0.000000"
     assert report["total"]["group"] == "total"
     assert report["total"]["requests"] == 3
+    assert report["total"]["fallbacks"] == 0
 
 
 async def test_the_report_needs_the_admin_key(client: AsyncClient) -> None:

@@ -32,3 +32,6 @@
 | **Fail open** | Letting requests through when the system that checks a limit (Redis) is unreachable, instead of refusing them. The opposite, fail closed, refuses everything. |
 | **Token budget** | The number of tokens one key may use per UTC day (`daily_token_limit`). It is the limit that caps spending; the request limit is only a coarse guard. |
 | **Reservation** | The estimated tokens a request takes from the budget before it goes to a provider. When the request ends it is settled: the difference to the real count is given back or charged. |
+| **Fallback** | Answering a request from the next target of its alias when the current target fails. Here it happens only before the first token of an answer has been sent. |
+| **Circuit breaker** | A switch per target that stops sending requests to a target after 5 failures in a row (open), lets one trial request through after 30 s (half-open), and starts sending again when the trial succeeds (closed). Named after the electrical breaker that cuts power before the wiring burns. |
+| **Trial request** | The single request a half-open breaker lets through to find out whether its target works again. |

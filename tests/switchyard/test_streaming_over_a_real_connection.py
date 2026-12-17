@@ -11,12 +11,12 @@ import pytest
 from fakeprovider.app import create_app as create_fake_app
 from fakeprovider.config import FakeSettings
 from switchyard.app import create_app
-from tests.support.catalog import fake_catalog
+from tests.support.catalog import catalog_with_backup, fake_catalog
 from tests.support.keys import TEST_KEY, StaticKeys, auth, make_settings
 from tests.support.limits import MemoryLimiter
 from tests.support.polling import eventually
 from tests.support.servers import running_server
-from tests.support.sse import DONE, json_events, parse_events
+from tests.support.sse import DONE, json_events, parse_events, streamed_text
 from tests.support.usage import MemorySink
 
 CHAT: dict[str, Any] = {
@@ -56,6 +56,33 @@ async def fake_and_gateway(
             httpx2.AsyncClient(base_url=gateway_url, headers=auth()) as gateway,
         ):
             yield fake, gateway
+
+
+@asynccontextmanager
+async def fake_backup_and_gateway(
+    usage: MemorySink, **gateway_settings: Any
+) -> AsyncIterator[tuple[httpx2.AsyncClient, httpx2.AsyncClient, httpx2.AsyncClient]]:
+    fake_settings = FakeSettings(
+        _env_file=None, first_token_delay_ms=0, tokens_per_second=100, completion_tokens=20
+    )
+    async with (
+        running_server(create_fake_app(fake_settings)) as fake_url,
+        running_server(create_fake_app(fake_settings)) as backup_url,
+    ):
+        gateway_app = create_app(
+            make_settings(**gateway_settings),
+            catalog=catalog_with_backup(f"{fake_url}/v1", f"{backup_url}/v1"),
+            keys=StaticKeys(),
+            usage_sink=usage,
+            limiter=MemoryLimiter(),
+        )
+        async with (
+            running_server(gateway_app) as gateway_url,
+            httpx2.AsyncClient(base_url=fake_url) as fake,
+            httpx2.AsyncClient(base_url=backup_url) as backup,
+            httpx2.AsyncClient(base_url=gateway_url, headers=auth()) as gateway,
+        ):
+            yield fake, backup, gateway
 
 
 async def fake_stats(fake: httpx2.AsyncClient) -> dict[str, int]:
@@ -165,3 +192,71 @@ async def test_logs_the_time_to_first_token(caplog: pytest.LogCaptureFixture) ->
     assert isinstance(ttft_ms, int) and ttft_ms >= 200
     assert (prompt_tokens, completion_tokens) == (1, 200)
     assert args[5:7] == ("cloud-sim", "fake/sim-large")
+
+
+async def test_a_stream_that_breaks_after_the_first_token_does_not_switch_to_the_backup() -> None:
+    usage = MemorySink()
+    async with fake_backup_and_gateway(usage) as (fake, backup, gateway):
+        await fake.put("/_behavior", json={"fail": "cut", "fail_after_tokens": 3})
+        response = await gateway.post("/v1/chat/completions", json={**CHAT, "model": "with-backup"})
+        backup_stats = await fake_stats(backup)
+
+    events = json_events(response.text)
+    assert len(streamed_text(response.text).split()) == 3
+    assert events[-1]["error"]["code"] == "upstream_error"
+    assert parse_events(response.text)[-1] == DONE
+    assert backup_stats["chat_requests"] == 0
+    [entry] = usage.entries
+    assert entry.status == "error"
+    assert not entry.fallback_used
+
+
+async def test_a_stream_that_breaks_before_the_first_token_switches_to_the_backup() -> None:
+    usage = MemorySink()
+    async with fake_backup_and_gateway(usage) as (fake, backup, gateway):
+        await fake.put("/_behavior", json={"fail": "cut", "fail_after_tokens": 0})
+        response = await gateway.post("/v1/chat/completions", json={**CHAT, "model": "with-backup"})
+        backup_stats = await fake_stats(backup)
+
+    assert response.headers["x-switchyard-provider"] == "backup"
+    assert backup_stats["streams_completed"] == 1
+    assert len(streamed_text(response.text).split()) == 20
+    [entry] = usage.entries
+    assert (entry.status, entry.model, entry.fallback_used) == ("ok", "sim-small", True)
+
+
+async def test_a_target_that_stays_silent_is_left_after_the_first_token_timeout() -> None:
+    usage = MemorySink()
+    async with fake_backup_and_gateway(usage, upstream_first_token_timeout_seconds=0.3) as (
+        fake,
+        backup,
+        gateway,
+    ):
+        await fake.put("/_behavior", json={"fail": "hang"})
+        response = await gateway.post("/v1/chat/completions", json={**CHAT, "model": "with-backup"})
+        fake_after = await fake_stats(fake)
+        backup_after = await fake_stats(backup)
+
+    assert response.headers["x-switchyard-provider"] == "backup"
+    assert parse_events(response.text)[-1] == DONE
+    assert fake_after["streams_cancelled"] == 1
+    assert backup_after["streams_completed"] == 1
+    [entry] = usage.entries
+    assert entry.duration_ms >= 300
+    assert entry.ttft_ms is not None and entry.ttft_ms < 300
+
+
+async def test_streams_that_break_half_way_open_the_breaker_too() -> None:
+    usage = MemorySink()
+    async with fake_backup_and_gateway(usage) as (fake, backup, gateway):
+        await fake.put("/_behavior", json={"fail": "cut", "fail_after_tokens": 3})
+        for _ in range(5):
+            await gateway.post("/v1/chat/completions", json={**CHAT, "model": "with-backup"})
+        response = await gateway.post("/v1/chat/completions", json={**CHAT, "model": "with-backup"})
+        fake_after = await fake_stats(fake)
+        backup_after = await fake_stats(backup)
+
+    assert response.headers["x-switchyard-provider"] == "backup"
+    assert fake_after["chat_requests"] == 5
+    assert backup_after["chat_requests"] == 1
+    assert [entry.status for entry in usage.entries] == ["error"] * 5 + ["ok"]
