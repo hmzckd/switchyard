@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import math
 import os
 import sys
 import time
@@ -150,6 +151,8 @@ class Level:
     tokens_per_second: float
     ttft_ms: Spread
     waiting_at_end: int
+    request_seconds: float
+    after_last_token_ms: float
     request_tokens_per_second: float
     completion_tokens: float
     chunks_per_request: float
@@ -279,7 +282,7 @@ def summarize(server: str, users: int, begin: float, end: float, trace: Trace) -
         return begin <= moment < end
 
     window = end - begin
-    done = [request for request in trace.requests if inside(request.sent)]
+    done = [request for request in trace.requests if inside(request.finished)]
     good = [request for request in done if request.error is None]
     errors: dict[str, int] = {}
     for request in done:
@@ -310,6 +313,15 @@ def summarize(server: str, users: int, begin: float, end: float, trace: Trace) -
         tokens_per_second=(sum(1 for moment in trace.chunks if inside(moment)) + merged) / window,
         ttft_ms=Spread.of([1000 * (first - sent) for sent, first in firsts]),
         waiting_at_end=sum(1 for sent in trace.sent if inside(sent)) - len(firsts),
+        request_seconds=percentile([request.finished - request.sent for request in good], 50),
+        after_last_token_ms=percentile(
+            [
+                1000 * (request.finished - request.last_token)
+                for request in good
+                if request.last_token is not None
+            ],
+            50,
+        ),
         request_tokens_per_second=percentile(speeds, 50),
         completion_tokens=sum(counted) / len(counted) if counted else 0.0,
         chunks_per_request=sum(request.chunks for request in good) / len(good) if good else 0.0,
@@ -326,10 +338,17 @@ COLUMNS = [
     "TTFT p50",
     "TTFT p95",
     "No first token yet",
+    "Request time p50",
+    "After last token p50",
     "Tokens/s per request (p50)",
     "Tokens per request",
+    "Chunks per request",
     "Errors",
 ]
+
+
+def number(value: float, spec: str, unit: str = "") -> str:
+    return "-" if math.isnan(value) else f"{value:{spec}}{unit}"
 
 
 def markdown(levels: Sequence[Level]) -> str:
@@ -344,11 +363,14 @@ def markdown(levels: Sequence[Level]) -> str:
             str(level.users),
             str(level.requests),
             f"{level.tokens_per_second:,.0f}",
-            f"{level.ttft_ms.p50:,.0f} ms",
-            f"{level.ttft_ms.p95:,.0f} ms",
+            number(level.ttft_ms.p50, ",.0f", " ms"),
+            number(level.ttft_ms.p95, ",.0f", " ms"),
             str(level.waiting_at_end),
-            f"{level.request_tokens_per_second:.1f}",
-            f"{level.completion_tokens:.0f}",
+            number(level.request_seconds, ".1f", " s"),
+            number(level.after_last_token_ms, ",.0f", " ms"),
+            number(level.request_tokens_per_second, ".1f"),
+            f"{level.completion_tokens:.0f}" if level.completion_tokens else "-",
+            f"{level.chunks_per_request:.0f}" if level.chunks_per_request else "-",
             str(sum(level.errors.values())),
             *(f"{level.peaks[name]:g}" if name in level.peaks else "-" for name in peaks),
         ]

@@ -648,12 +648,14 @@ the first 10 s are not counted. For each level it reports:
 - **Time to first token,** p50 and p95, from sending a question, including the requests that had no first token yet
   when the window closed.
 - **Tokens per second of one answer** once it has started. What one user feels.
+- **Request time** from sending to the end of the stream, the time after the last token, and tokens and chunks per
+  answer, to check that the other numbers add up.
 - **Peaks of server metrics** with `--metrics-url` and `--peak`, such as vLLM's running and waiting requests and KV
   cache use. The notebook adds how busy the GPU was and how much memory it used.
 
 Ollama serves one request per model at a time by default (`OLLAMA_NUM_PARALLEL=1`) and queues the rest. In the test
 it gets 64 parallel slots of 512 tokens each, so both servers have room for every user; vLLM gets up to 90 % of the
-GPU.
+GPU. Before each run the notebook times every event of one stream on its own.
 
 ```bash
 LOADTEST_API_KEY=the-vllm-key uv run python -m loadtest.capacity --name vllm \

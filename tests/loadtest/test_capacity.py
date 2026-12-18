@@ -71,7 +71,7 @@ def test_counts_tokens_from_usage_when_one_chunk_carries_several() -> None:
     merged = Request(
         10.0, 10.5, 12.5, 12.6, 5, 20, None, chunk_times=(10.5, 11.0, 11.5, 12.0, 12.5)
     )
-    started_before = Request(8.0, 8.5, 10.5, 10.6, 3, 6, None, chunk_times=(8.5, 9.5, 10.5))
+    started_before = Request(8.0, 9.5, 10.0, 10.1, 3, 6, None, chunk_times=(9.5, 9.75, 10.0))
     unfinished = 15.0
     trace = Trace(
         chunks=[*merged.chunk_times, *started_before.chunk_times, unfinished],
@@ -82,6 +82,45 @@ def test_counts_tokens_from_usage_when_one_chunk_carries_several() -> None:
 
     assert level.tokens_per_second == pytest.approx((5 * 4 + 1 * 2 + 1) / 10)
     assert level.request_tokens_per_second == 4 * 4 / 2.0
+
+
+def test_counts_the_requests_that_finished_inside_the_window() -> None:
+    trace = Trace(
+        requests=[
+            request(1.0, 1.5, 9.0, 10),
+            request(2.0, 3.0, 12.0, 10),
+            request(11.0, 11.5, 19.0, 10),
+        ]
+    )
+
+    level = summarize("server", 2, begin=10.0, end=20.0, trace=trace)
+
+    assert level.requests == 2
+
+
+def test_reports_the_request_time_and_the_wait_after_the_last_token() -> None:
+    trace = Trace(
+        requests=[
+            Request(10.0, 10.5, 14.5, 20.5, 81, 81, None),
+            Request(11.0, 11.2, 13.2, 13.2, 41, 41, None),
+            Request(12.0, 12.1, 16.1, 17.1, 81, 81, None),
+        ]
+    )
+
+    level = summarize("server", 3, begin=10.0, end=30.0, trace=trace)
+
+    assert level.request_seconds == pytest.approx(5.1)
+    assert level.after_last_token_ms == 1000.0
+    assert level.chunks_per_request == pytest.approx(203 / 3)
+
+
+def test_shows_a_dash_when_no_request_finished() -> None:
+    level = summarize("server", 64, begin=10.0, end=20.0, trace=Trace(chunks=[11.0, 12.0]))
+
+    row = markdown([level]).splitlines()[-1]
+
+    assert "nan" not in row
+    assert "| - |" in row
 
 
 def test_errors_are_counted_by_kind() -> None:
