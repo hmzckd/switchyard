@@ -62,3 +62,9 @@
 | **uvloop, httptools** | uvloop is an event loop for asyncio built on libuv. httptools is the HTTP parser of Node.js (llhttp) for Python. uvicorn uses both instead of the standard loop and h11. |
 | **Compose profile** | A name on services in `compose.yaml` that start only when asked for (`--profile app`). Here: the migrations, the fake provider and the gateway. Without it, `docker compose up` starts only the databases and dashboards. |
 | **Smoke test** | A short check that the whole system starts and answers, not a full test. CI's compose job creates a key and sends a few requests through the running containers. |
+| **Model server** | A program that keeps a model in GPU memory and answers requests for it over HTTP: Ollama on one machine, vLLM on a shared GPU. |
+| **vLLM** | A model server for GPUs that many clients share. It speaks the OpenAI API, checks a bearer key and exports Prometheus metrics. `chat-big` uses it. |
+| **KV cache** | The attention keys and values of every token a running request has read or written. It lives in GPU memory and grows with each token, so it decides how many requests fit on the GPU at once. |
+| **Continuous batching** | Running every active request together in one step on the GPU, and letting new requests join and finished ones leave between steps instead of waiting for a whole batch to end. |
+| **Quantization** | Storing weights with fewer bits. AWQ keeps 4 bits per weight, so `Qwen3-32B` takes about 19 GB instead of 65 GB, with a small loss in quality. |
+| **GPU memory share** | The part of GPU memory vLLM may use (`--gpu-memory-utilization`). Here it is set from the memory that is free when vLLM starts, because Ollama uses the same GPU. |

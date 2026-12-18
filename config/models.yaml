@@ -5,6 +5,9 @@ providers:
   fake-cloud:
     base_url: ${SWITCHYARD_FAKE_CLOUD_URL:-http://127.0.0.1:8701/v1}
     api_key: ${SWITCHYARD_FAKE_CLOUD_API_KEY:-}
+  vllm:
+    base_url: ${SWITCHYARD_VLLM_URL:-http://127.0.0.1:8702/v1}
+    api_key: ${SWITCHYARD_VLLM_API_KEY:-}
 
 aliases:
   chat-fast:
@@ -31,6 +34,19 @@ aliases:
         model: sim-large
       - provider: ollama
         model: gemma3:4b
+
+  chat-big:
+    max_tokens: 1024
+    targets:
+      - provider: vllm
+        model: Qwen3-32B
+        params:
+          chat_template_kwargs:
+            enable_thinking: false
+      - provider: ollama
+        model: qwen3:8b
+        params:
+          reasoning_effort: "none"
 
   embed:
     kind: embedding
@@ -75,3 +91,13 @@ prices:
         as_of: 2026-12-16
         input_per_mtok: 1.00
         output_per_mtok: 5.00
+  vllm:
+    Qwen3-32B:
+      input_per_mtok: 0
+      output_per_mtok: 0
+      reference:
+        name: Qwen3 32B on DeepInfra
+        source: https://openrouter.ai/qwen/qwen3-32b/providers
+        as_of: 2026-12-18
+        input_per_mtok: 0.08
+        output_per_mtok: 0.28

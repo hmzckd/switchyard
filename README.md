@@ -6,7 +6,8 @@ routes model aliases to real models with fallback, caches repeated prompts, and 
 latency of every request.
 
 It runs fully on a local machine: [Ollama](https://ollama.com) serves the real models, and a small fake provider
-drives the tests, CI and load tests.
+drives the tests, CI and load tests. A [Colab notebook](colab/remote-gpu.ipynb) adds a 32B model served by
+[vLLM](https://docs.vllm.ai) on a GPU as one more provider.
 
 ## What it includes
 
@@ -18,6 +19,8 @@ drives the tests, CI and load tests.
   cap on open streams. When Redis is down, requests pass (fail open).
 - **Routing:** model aliases with an ordered list of targets, fallback before the first token, and a circuit breaker
   per target.
+- **A remote GPU provider:** `chat-big` goes to Qwen3-32B on vLLM behind its own key, and to `qwen3:8b` on Ollama
+  when the GPU goes away.
 - **Caching:** an exact cache in Redis and a semantic cache in PostgreSQL with pgvector, with a distance limit
   measured on 60 question pairs.
 - **Usage and cost:** one row per request with tokens, cost in micro-dollars, time to first token, cache and
@@ -44,6 +47,7 @@ flowchart TB
     end
     gateway -->|"OpenAI API"| ollama["Ollama<br/>gemma3, qwen3, embeddings"]
     gateway -->|"OpenAI API"| fake["Fake cloud provider"]
+    gateway -->|"OpenAI API, key"| vllm["vLLM on a GPU<br/>Qwen3-32B"]
     gateway <--> redis[("Redis<br/>limits, budgets,<br/>exact cache")]
     gateway <--> pg[("PostgreSQL + pgvector<br/>keys, usage,<br/>semantic cache")]
     prometheus["Prometheus"] -->|"/metrics"| gateway
@@ -83,7 +87,7 @@ sequenceDiagram
 | Language | Python 3.14, uv |
 | Web | FastAPI, Pydantic, uvicorn (uvloop, httptools), httpx2 |
 | Data | PostgreSQL 18 with pgvector, SQLAlchemy (async), Alembic, Redis 8 |
-| Models | Ollama (local), any OpenAI-compatible API |
+| Models | Ollama (local), vLLM (GPU), any OpenAI-compatible API |
 | Observability | Prometheus (prometheus-client), Grafana |
 | Quality | pytest, Testcontainers, ruff, mypy (strict) |
 | Packaging | Docker, Docker Compose, GitHub Actions |
@@ -108,6 +112,7 @@ deploy/                Prometheus and Grafana provisioning, dashboard
 loadtest/              open-loop load tool
 tools/                 semantic cache limit measurement
 http/                  ready-made requests (.http files)
+colab/                 remote GPU notebook and the vLLM start script
 tests/                 unit, API, PostgreSQL and Redis tests
 docs/                  architecture decisions, measurements, load test
 ```
@@ -269,14 +274,16 @@ ordered list of targets (a provider and one of its models):
 | `chat-fast` | chat | Ollama `gemma3:4b` |
 | `chat-smart` | chat | Ollama `qwen3:8b` (thinking off), then Ollama `gemma3:4b` |
 | `cloud-sim` | chat | fake provider `sim-large` (stands in for a cloud API), then Ollama `gemma3:4b` |
+| `chat-big` | chat | vLLM `Qwen3-32B` (4-bit AWQ, thinking off), then Ollama `qwen3:8b` |
 | `embed` | embedding | Ollama `qwen3-embedding:0.6b` |
 
 The first target serves a request; the next ones take over when it fails (see [Fallback](#fallback)).
-Each target may add default request fields (`params`, for example `reasoning_effort: "none"`), which the client can
-override. Each chat alias has a `max_tokens` cap (1024): a request without `max_tokens` gets the cap, and a request
+Each target may add default request fields (`params`, for example `reasoning_effort: "none"` for Ollama or
+`chat_template_kwargs: {enable_thinking: false}` for vLLM), which the client can override. Each chat alias has a `max_tokens` cap (1024): a request without `max_tokens` gets the cap, and a request
 above it is refused with `400`. Provider addresses and keys come from environment variables
-(`SWITCHYARD_OLLAMA_URL`, `SWITCHYARD_FAKE_CLOUD_URL`, `SWITCHYARD_FAKE_CLOUD_API_KEY`) with local defaults, so the
-same file works on a laptop, in Docker and on a remote GPU machine.
+(`SWITCHYARD_OLLAMA_URL`, `SWITCHYARD_FAKE_CLOUD_URL`, `SWITCHYARD_FAKE_CLOUD_API_KEY`, `SWITCHYARD_VLLM_URL`,
+`SWITCHYARD_VLLM_API_KEY`) with local defaults, so the same file works on a laptop, in Docker and on a GPU machine.
+Without a vLLM server, `chat-big` is answered by `qwen3:8b`.
 
 Loading a model into GPU memory can take minutes on a cold machine, so a provider can wait longer for the first
 token than the default 30 s: Ollama is allowed `180 s` (`first_token_timeout_seconds`).
@@ -580,6 +587,34 @@ load tool, PostgreSQL and Redis (50-token streams at 10 tokens per second, 30 s 
 Method, both runs and the profiles: [docs/load-test.md](docs/load-test.md). See
 [ADR 0007](docs/adr/0007-keep-the-event-loop-free-and-scale-with-processes.md).
 
+### Remote GPU provider
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hmzckd/switchyard/blob/main/colab/remote-gpu.ipynb)
+
+[`colab/remote-gpu.ipynb`](colab/remote-gpu.ipynb) runs the gateway with a real GPU model server behind it on a
+Colab A100 (40 or 80 GB), in about 20 minutes:
+
+- vLLM serves `Qwen/Qwen3-32B-AWQ` (4-bit, about 19 GB) as `Qwen3-32B`, with a bearer key, on the same GPU as
+  Ollama's `qwen3:8b`. [`colab/serve-vllm.sh`](colab/serve-vllm.sh) installs vLLM, downloads the model and starts it
+  with the share of GPU memory that is free.
+- Without the key vLLM answers `401`; the gateway sends it from `SWITCHYARD_VLLM_API_KEY`.
+- `chat-big` and `chat-smart` stream the same question, with time to first token and tokens per second.
+- vLLM is killed in the middle of a stream (the client gets the text so far and an error event) and between requests
+  (every request is answered by `qwen3:8b`; after five failures the breaker skips vLLM).
+- vLLM starts again; after 30 s the breaker sends one trial request and `chat-big` is back on the big model.
+- The usage report and `/metrics` show the requests per model and the fallbacks.
+
+With `USE_GPU = False` the fake provider stands in for vLLM and Ollama and the notebook runs on a CPU runtime.
+To serve the model on another Linux machine with an NVIDIA GPU:
+
+```bash
+bash colab/serve-vllm.sh install
+VLLM_API_KEY=a-long-random-key VLLM_HOST=0.0.0.0 bash colab/serve-vllm.sh serve
+```
+
+Then point the gateway at it with `SWITCHYARD_VLLM_URL=http://<machine>:8702/v1` and the same key in
+`SWITCHYARD_VLLM_API_KEY`. See [ADR 0008](docs/adr/0008-serve-the-big-model-with-vllm-as-one-more-provider.md).
+
 ## Design decisions
 
 | Decision | Why | ADR |
@@ -591,6 +626,7 @@ Method, both runs and the profiles: [docs/load-test.md](docs/load-test.md). See
 | Semantic cache only for single questions, off by default, with a measured limit | A wrong answer is worse than a paid one | [0005](docs/adr/0005-match-single-questions-by-embedding-distance-in-postgres.md) |
 | Metrics labelled by alias and model, cost per key read from PostgreSQL | A key label would multiply every time series by the number of keys | [0006](docs/adr/0006-label-metrics-by-model-and-read-cost-per-key-from-postgres.md) |
 | Nothing on the request path runs in a thread; uvloop and httptools; scale with processes | With seven thread pool hops per request and a pure-Python HTTP parser, the gateway added 928 ms at p95 with 300 streams; now 18 ms | [0007](docs/adr/0007-keep-the-event-loop-free-and-scale-with-processes.md) |
+| The big model runs on vLLM, 4-bit AWQ, as one more provider in the catalog | A GPU server shared by many clients; AWQ fits a 32B model and the fallback model on one 40 GB card | [0008](docs/adr/0008-serve-the-big-model-with-vllm-as-one-more-provider.md) |
 
 ## Known limits
 
@@ -601,7 +637,10 @@ Method, both runs and the profiles: [docs/load-test.md](docs/load-test.md). See
 - **Limits fail open:** while Redis is down, requests pass without limits and are still recorded in PostgreSQL.
 - **The semantic cache with `qwen3-embedding:0.6b` finds only nearly identical questions** at the limit that gives no
   wrong answers (1 of 30 reworded questions).
-- **`/metrics`, the fake provider and Grafana have no login.** Keep their ports private.
+- **`/metrics`, the fake provider and Grafana have no login.** Keep their ports private. vLLM's `/health` and
+  `/metrics` are open too; its `/v1` needs the key.
+- **`chat-big` needs a GPU with 40 GB** for vLLM. The demo runs everything on one Colab machine for one session; it
+  is not a long-running service.
 - **Only OpenAI-compatible providers.** A provider with its own API needs an adapter.
 
 ## Checks
@@ -615,12 +654,11 @@ uv run pytest
 
 The database and Redis tests start PostgreSQL and Redis in Docker with Testcontainers, so Docker must be running.
 CI also builds the image, starts everything with `docker compose --profile app up --wait`, and sends a key, a
-cached request, a stream, a usage report and a metrics read through the running containers.
+cached request, a stream, a usage report and a metrics read through the running containers. It also checks
+`colab/serve-vllm.sh` with ShellCheck; a test checks that every code cell of the notebook compiles.
 
 ## Roadmap
 
-- A remote GPU provider: vLLM on a rented GPU as another OpenAI-compatible target, with fallback to Ollama when the
-  machine goes away.
 - A GPU load test: total tokens per second and time to first token for vLLM and Ollama at 1 to 64 concurrent
   requests.
 - Several gateway processes behind a load balancer, measured with the same load tool.
@@ -632,3 +670,4 @@ cached request, a stream, a usage report and a metrics read through the running 
 - [docs/adr](docs/adr): architecture decisions
 - [docs/measurements](docs/measurements): measured results the defaults come from
 - [docs/load-test.md](docs/load-test.md): how much latency the gateway adds under load
+- [colab/remote-gpu.ipynb](colab/remote-gpu.ipynb): the remote GPU demo

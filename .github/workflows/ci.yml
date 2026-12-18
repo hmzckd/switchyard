@@ -30,6 +30,9 @@ jobs:
       - name: Compose file
         run: docker compose config --quiet
 
+      - name: Shell scripts
+        run: shellcheck colab/serve-vllm.sh
+
       - name: Tests
         run: uv run pytest
 

@@ -93,6 +93,8 @@ services:
       SWITCHYARD_REDIS_URL: redis://redis:6379/0
       SWITCHYARD_OLLAMA_URL: http://host.docker.internal:11434/v1
       SWITCHYARD_FAKE_CLOUD_URL: http://fakeprovider:8701/v1
+      SWITCHYARD_VLLM_URL: http://host.docker.internal:8702/v1
+      SWITCHYARD_VLLM_API_KEY: ${SWITCHYARD_VLLM_API_KEY:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

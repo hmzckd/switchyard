@@ -29,10 +29,17 @@ def test_the_repository_catalog_has_the_documented_aliases() -> None:
     assert chain("chat-smart") == ["ollama/qwen3:8b", "ollama/gemma3:4b"]
     assert chain("cloud-sim") == ["fake-cloud/sim-large", "ollama/gemma3:4b"]
     assert chain("embed") == ["ollama/qwen3-embedding:0.6b"]
+    assert chain("chat-big") == ["vllm/Qwen3-32B", "ollama/qwen3:8b"]
     assert catalog.aliases["chat-smart"].targets[0].params == {"reasoning_effort": "none"}
+    assert catalog.aliases["chat-big"].targets[0].params == {
+        "chat_template_kwargs": {"enable_thinking": False}
+    }
+    assert catalog.aliases["chat-big"].targets[1].params == {"reasoning_effort": "none"}
     assert catalog.aliases["embed"].kind == "embedding"
     assert str(catalog.providers["ollama"].base_url) == "http://127.0.0.1:11434/v1"
     assert catalog.providers["fake-cloud"].api_key is None
+    assert str(catalog.providers["vllm"].base_url) == "http://127.0.0.1:8702/v1"
+    assert catalog.providers["vllm"].api_key is None
     assert catalog.semantic_aliases() == ["cloud-sim"]
 
 
@@ -42,12 +49,17 @@ def test_provider_addresses_come_from_the_environment() -> None:
         environ={
             "SWITCHYARD_OLLAMA_URL": "http://host.docker.internal:11434/v1",
             "SWITCHYARD_FAKE_CLOUD_API_KEY": "secret",
+            "SWITCHYARD_VLLM_URL": "http://gpu.example:8702/v1",
+            "SWITCHYARD_VLLM_API_KEY": "gpu-secret",
         },
     )
 
     assert str(catalog.providers["ollama"].base_url) == "http://host.docker.internal:11434/v1"
     api_key = catalog.providers["fake-cloud"].api_key
     assert api_key is not None and api_key.get_secret_value() == "secret"
+    assert str(catalog.providers["vllm"].base_url) == "http://gpu.example:8702/v1"
+    vllm_key = catalog.providers["vllm"].api_key
+    assert vllm_key is not None and vllm_key.get_secret_value() == "gpu-secret"
 
 
 @pytest.mark.parametrize(
