@@ -32,3 +32,39 @@ jobs:
 
       - name: Tests
         run: uv run pytest
+
+  compose:
+    runs-on: ubuntu-latest
+    env:
+      SWITCHYARD_ADMIN_KEY: ci-admin-key-0123456789
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image and start everything
+        run: docker compose --profile app up --build -d --wait
+
+      - name: Create a key, ask twice, stream, read usage and metrics
+        run: |
+          api=http://localhost:8700
+          admin="authorization: Bearer $SWITCHYARD_ADMIN_KEY"
+          json="content-type: application/json"
+          created=$(curl -fsS $api/admin/keys -H "$admin" -H "$json" \
+            -d '{"name": "ci", "allowed_aliases": ["cloud-sim"]}')
+          key=$(jq -r .key <<< "$created")
+          id=$(jq -r .id <<< "$created")
+          auth="authorization: Bearer $key"
+          ask='{"model": "cloud-sim", "messages": [{"role": "user", "content": "hello"}], "temperature": 0}'
+          curl -fsS $api/v1/chat/completions -H "$auth" -H "$json" -d "$ask" \
+            | jq -e '.choices[0].message.content | length > 0'
+          curl -fsS -o /dev/null -D - $api/v1/chat/completions -H "$auth" -H "$json" -d "$ask" \
+            | grep -i "^x-switchyard-cache: hit"
+          curl -fsSN $api/v1/chat/completions -H "$auth" -H "$json" \
+            -d '{"model": "cloud-sim", "messages": [{"role": "user", "content": "hello"}], "stream": true}' \
+            | tail -n 2 | grep -x "data: \[DONE\]"
+          sleep 2
+          curl -fsS "$api/admin/usage?group_by=model&key_id=$id" -H "$admin" | jq -e '.total.requests == 3 and .total.cache_hits == 1'
+          curl -fsS $api/metrics | grep 'switchyard_requests_total{alias="cloud-sim",model="sim-large",provider="fake-cloud",status="ok"} 3.0'
+
+      - name: Show logs
+        if: failure()
+        run: docker compose --profile app logs

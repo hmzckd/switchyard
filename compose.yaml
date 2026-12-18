@@ -56,5 +56,59 @@ services:
       - prometheus
       - postgres
 
+  migrate:
+    profiles: [app]
+    build: .
+    image: switchyard:local
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      SWITCHYARD_DATABASE_URL: postgresql+psycopg://switchyard:switchyard@postgres:5432/switchyard
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  fakeprovider:
+    profiles: [app]
+    build: .
+    image: switchyard:local
+    command: ["fakeprovider"]
+    environment:
+      FAKE_HOST: 0.0.0.0
+    ports:
+      - "8701:8701"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8701/_stats')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway:
+    profiles: [app]
+    build: .
+    image: switchyard:local
+    environment:
+      SWITCHYARD_HOST: 0.0.0.0
+      SWITCHYARD_ADMIN_KEY: ${SWITCHYARD_ADMIN_KEY:-}
+      SWITCHYARD_DATABASE_URL: postgresql+psycopg://switchyard:switchyard@postgres:5432/switchyard
+      SWITCHYARD_REDIS_URL: redis://redis:6379/0
+      SWITCHYARD_OLLAMA_URL: http://host.docker.internal:11434/v1
+      SWITCHYARD_FAKE_CLOUD_URL: http://fakeprovider:8701/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8700:8700"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8700/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      fakeprovider:
+        condition: service_healthy
+
 volumes:
   postgres-data:

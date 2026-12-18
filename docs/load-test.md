@@ -78,6 +78,23 @@ With 10 tokens per second, 300 streams (3,000 events per second) fit and 500 (5,
 on this machine relays about 4,000 events per second before latency grows: about 400 streams of a slow local model,
 about 80 streams of a hosted model that writes 50 tokens per second.
 
+### A smaller machine
+
+The same tool on a Google Colab machine with 2 vCPUs, which also ran Ollama with three models loaded, Prometheus and
+Grafana (20 s per level):
+
+| Streams | Added TTFT p50 | Added TTFT p95 | Added TTFT p99 | Gateway CPU |
+| --- | --- | --- | --- | --- |
+| 50 | +8 ms | +33 ms | +56 ms | 21 % |
+| 100 | +7 ms | +60 ms | +108 ms | 41 % |
+| 200 | +1,705 ms | +4,167 ms | +5,120 ms | 59 % |
+
+At 200 streams the time to first token grew by seconds while the gateway used only 59 % of one core. Its event loop
+was not full; it was waiting for a core. Two vCPUs were shared by the gateway, the fake provider, the load tool,
+PostgreSQL, Redis, Prometheus, Grafana and Ollama, and the gateway's own work doubles the work on the machine (the fake
+provider still writes every event, the tool still reads it, and the gateway reads and writes it in between). A process
+below 100 % CPU with growing latency points at the machine, not the process.
+
 ## What was changed
 
 The first run of the same test saturated the gateway at 300 streams:

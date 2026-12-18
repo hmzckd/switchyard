@@ -1,0 +1,54 @@
+@fake = http://127.0.0.1:8701
+
+### Stream straight from the fake provider
+POST {{fake}}/v1/chat/completions
+Content-Type: application/json
+
+{
+  "model": "sim-large",
+  "stream": true,
+  "messages": [{"role": "user", "content": "hello"}]
+}
+
+### One failing request: 500, 429, hang, stall or cut
+POST {{fake}}/v1/chat/completions
+Content-Type: application/json
+x-fake-fail: 500
+
+{
+  "model": "sim-large",
+  "messages": [{"role": "user", "content": "hello"}]
+}
+
+### Slower and longer answers from now on
+PUT {{fake}}/_behavior
+Content-Type: application/json
+
+{
+  "first_token_delay_ms": 1000,
+  "tokens_per_second": 5,
+  "completion_tokens": 100
+}
+
+### Cut every stream after 3 tokens
+PUT {{fake}}/_behavior
+Content-Type: application/json
+
+{
+  "fail": "cut",
+  "fail_after_tokens": 3
+}
+
+### Go down for 60 seconds: cloud-sim falls back to Ollama
+POST {{fake}}/_chaos
+Content-Type: application/json
+
+{
+  "seconds": 60
+}
+
+### Generated tokens and cancelled streams
+GET {{fake}}/_stats
+
+### Back to the defaults
+POST {{fake}}/_reset

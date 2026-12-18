@@ -1,0 +1,102 @@
+@gateway = http://127.0.0.1:8700
+@adminKey = change-me-to-a-long-random-string
+
+### Health
+GET {{gateway}}/health
+
+### Create a key
+# @name created
+POST {{gateway}}/admin/keys
+Authorization: Bearer {{adminKey}}
+Content-Type: application/json
+
+{
+  "name": "http file",
+  "allowed_aliases": ["chat-fast", "chat-smart", "cloud-sim", "embed"]
+}
+
+### Models this key may use
+GET {{gateway}}/v1/models
+Authorization: Bearer {{created.response.body.$.key}}
+
+### Chat
+POST {{gateway}}/v1/chat/completions
+Authorization: Bearer {{created.response.body.$.key}}
+Content-Type: application/json
+
+{
+  "model": "cloud-sim",
+  "messages": [{"role": "user", "content": "When does the night train leave?"}]
+}
+
+### Stream
+POST {{gateway}}/v1/chat/completions
+Authorization: Bearer {{created.response.body.$.key}}
+Content-Type: application/json
+
+{
+  "model": "cloud-sim",
+  "stream": true,
+  "stream_options": {"include_usage": true},
+  "messages": [{"role": "user", "content": "When does the night train leave?"}]
+}
+
+### Cacheable: send twice, the second answer has x-switchyard-cache: hit
+POST {{gateway}}/v1/chat/completions
+Authorization: Bearer {{created.response.body.$.key}}
+Content-Type: application/json
+
+{
+  "model": "cloud-sim",
+  "temperature": 0,
+  "messages": [{"role": "user", "content": "Which platform does the night train leave from?"}]
+}
+
+### Local model through Ollama
+POST {{gateway}}/v1/chat/completions
+Authorization: Bearer {{created.response.body.$.key}}
+Content-Type: application/json
+
+{
+  "model": "chat-fast",
+  "messages": [{"role": "user", "content": "Describe a harbour in one sentence."}]
+}
+
+### Embeddings
+POST {{gateway}}/v1/embeddings
+Authorization: Bearer {{created.response.body.$.key}}
+Content-Type: application/json
+
+{
+  "model": "embed",
+  "input": ["night train", "sleeper train"]
+}
+
+### Change the limits of the key
+PATCH {{gateway}}/admin/keys/{{created.response.body.$.id}}
+Authorization: Bearer {{adminKey}}
+Content-Type: application/json
+
+{
+  "rpm_limit": 3,
+  "max_concurrent_streams": 1
+}
+
+### List the keys
+GET {{gateway}}/admin/keys
+Authorization: Bearer {{adminKey}}
+
+### Usage of this key per model
+GET {{gateway}}/admin/usage?group_by=model&key_id={{created.response.body.$.id}}
+Authorization: Bearer {{adminKey}}
+
+### Usage of every key per day
+GET {{gateway}}/admin/usage?group_by=day
+Authorization: Bearer {{adminKey}}
+
+### Revoke the key
+POST {{gateway}}/admin/keys/{{created.response.body.$.id}}/revoke
+Authorization: Bearer {{adminKey}}
+
+### Metrics
+GET {{gateway}}/metrics

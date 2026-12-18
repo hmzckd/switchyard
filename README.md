@@ -8,19 +8,156 @@ latency of every request.
 It runs fully on a local machine: [Ollama](https://ollama.com) serves the real models, and a small fake provider
 drives the tests, CI and load tests.
 
-> Work in progress. The full README with the API overview, design decisions and measurements comes with the last step.
+## What it includes
+
+- **OpenAI-compatible API:** `/v1/chat/completions` (with streaming), `/v1/embeddings` and `/v1/models`. Any OpenAI
+  client works by changing its base URL and key.
+- **Virtual keys** per team, stored as SHA-256 hashes, each with its allowed model aliases and limits, managed through
+  an admin API.
+- **Limits in Redis:** requests per minute, a daily token budget (reserved before a request, settled after it) and a
+  cap on open streams. When Redis is down, requests pass (fail open).
+- **Routing:** model aliases with an ordered list of targets, fallback before the first token, and a circuit breaker
+  per target.
+- **Caching:** an exact cache in Redis and a semantic cache in PostgreSQL with pgvector, with a distance limit
+  measured on 60 question pairs.
+- **Usage and cost:** one row per request with tokens, cost in micro-dollars, time to first token, cache and
+  fallback, and a usage report by day or model.
+- **Metrics:** Prometheus histograms and counters, and a Grafana dashboard that also shows cost per key from
+  PostgreSQL.
+- **A fake provider** with adjustable speed, failures and outages, for the tests, CI, demos and the load test.
+- **Measured:** the gateway adds 18 ms to the time to first token at p95 with 300 concurrent streams
+  ([load test](docs/load-test.md)).
+
+## Architecture
+
+```mermaid
+flowchart TB
+    client["Clients<br/>any OpenAI SDK"] -->|"/v1, virtual key"| gateway
+    operator["Operator"] -->|"/admin, admin key"| gateway
+    subgraph gateway["Switchyard gateway"]
+        direction LR
+        auth["Key check"] --> limits["Limits and<br/>token budget"]
+        limits --> cache["Exact and<br/>semantic cache"]
+        cache --> router["Router<br/>fallback, breakers"]
+        router --> relay["Stream relay"]
+        relay --> usage["Usage writer"]
+    end
+    gateway -->|"OpenAI API"| ollama["Ollama<br/>gemma3, qwen3, embeddings"]
+    gateway -->|"OpenAI API"| fake["Fake cloud provider"]
+    gateway <--> redis[("Redis<br/>limits, budgets,<br/>exact cache")]
+    gateway <--> pg[("PostgreSQL + pgvector<br/>keys, usage,<br/>semantic cache")]
+    prometheus["Prometheus"] -->|"/metrics"| gateway
+    grafana["Grafana"] --> prometheus
+    grafana -->|"cost per key"| pg
+```
+
+A streamed request whose first target fails:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant G as Gateway
+    participant R as Redis
+    participant T1 as First target
+    participant T2 as Next target
+    participant DB as PostgreSQL
+    C->>G: POST /v1/chat/completions, stream, virtual key
+    G->>G: Check the key (kept in memory for 10 s), resolve the alias
+    G->>R: Count the request, reserve tokens, take a stream slot
+    G->>T1: Stream request
+    T1--xG: Fails before the first token
+    G->>T2: The same request (fallback)
+    T2-->>G: First token
+    G-->>C: 200, events as they arrive
+    T2-->>G: More tokens, usage, [DONE]
+    G-->>C: data: [DONE]
+    G->>R: Settle the tokens, give the slot back
+    G-)DB: Usage row, written in the background
+```
 
 ## Stack
 
 | Area | Choice |
 |---|---|
 | Language | Python 3.14, uv |
-| Web | FastAPI, Pydantic, uvicorn (uvloop, httptools) |
+| Web | FastAPI, Pydantic, uvicorn (uvloop, httptools), httpx2 |
 | Data | PostgreSQL 18 with pgvector, SQLAlchemy (async), Alembic, Redis 8 |
+| Models | Ollama (local), any OpenAI-compatible API |
 | Observability | Prometheus (prometheus-client), Grafana |
 | Quality | pytest, Testcontainers, ruff, mypy (strict) |
+| Packaging | Docker, Docker Compose, GitHub Actions |
+
+## Repository layout
+
+```text
+src/switchyard/        the gateway
+  api/                 endpoints, key check, admin and usage API
+  keys/                virtual keys: secrets, store, in-memory cache
+  limits/              Redis limits and token budget (Lua scripts)
+  routing/             model catalog, router, fallback, circuit breakers
+  providers/           client for OpenAI-compatible providers
+  cache/               exact cache (Redis) and semantic cache (pgvector)
+  usage/               usage records, cost, background writer, metrics
+  openai/              OpenAI request and response models, server-sent events
+  streaming.py         stream relay with timeouts
+src/fakeprovider/      OpenAI-compatible fake model server
+config/models.yaml     providers, aliases, targets and prices
+migrations/            Alembic migrations
+deploy/                Prometheus and Grafana provisioning, dashboard
+loadtest/              open-loop load tool
+tools/                 semantic cache limit measurement
+http/                  ready-made requests (.http files)
+tests/                 unit, API, PostgreSQL and Redis tests
+docs/                  architecture decisions, measurements, load test
+```
+
+## Quick start with Docker
+
+1. Create a `.env` file and set `SWITCHYARD_ADMIN_KEY` to a random string of at least 16 characters:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Build the image and start everything (PostgreSQL, Redis, the migrations, the fake provider, the gateway,
+   Prometheus and Grafana):
+
+   ```bash
+   docker compose --profile app up -d --build --wait
+   curl http://127.0.0.1:8700/health
+   ```
+
+3. Send requests from [`http/switchyard.http`](http/switchyard.http) (VS Code with the REST Client
+   extension, or Visual Studio) or with curl as in [Call the gateway](#call-the-gateway). `cloud-sim` answers from the fake provider right
+   away.
+
+| Service | Address |
+|---|---|
+| Gateway | <http://127.0.0.1:8700> (OpenAPI page at `/docs`) |
+| Fake provider | <http://127.0.0.1:8701> |
+| Grafana | <http://127.0.0.1:3010> |
+| Prometheus | <http://127.0.0.1:9095> |
+
+The other aliases need [Ollama](https://ollama.com) on the host with the three models:
+
+```bash
+ollama pull gemma3:4b
+ollama pull qwen3:8b
+ollama pull qwen3-embedding:0.6b
+```
+
+The gateway container reaches it at `host.docker.internal:11434`. Docker Desktop (Windows, macOS) needs nothing
+else; on Linux, start Ollama with `OLLAMA_HOST=0.0.0.0` so that it listens beyond `127.0.0.1`. Without Ollama, those
+aliases answer `502 upstream_error` and the semantic cache is skipped.
+
+One image (`Dockerfile`) runs the gateway, the fake provider and the migrations with different commands. It installs
+only the locked runtime dependencies and runs as a user without root rights. `docker compose --profile app down`
+stops everything; add `-v` to delete the database.
 
 ## Run locally
+
+For development: the databases and dashboards in Docker, the gateway from source.
 
 1. Install [uv](https://docs.astral.sh/uv/) and Docker.
 2. Start PostgreSQL, Redis, Prometheus and Grafana:
@@ -67,6 +204,60 @@ Its speed, answer length and failures are set with `FAKE_*` environment variable
 `x-fake-*` headers (`x-fake-fail: 500 | 429 | hang | stall | cut`), or at runtime with `PUT /_behavior`.
 `POST /_chaos {"seconds": 30}` takes it down, `GET /_stats` counts generated tokens and cancelled streams, and
 `POST /_reset` restores the defaults.
+
+## API
+
+| Endpoint | Key | What it does |
+|---|---|---|
+| `GET /health` | none | Liveness and version |
+| `GET /v1/models` | virtual | The aliases this key may use |
+| `POST /v1/chat/completions` | virtual | Chat, streamed with `"stream": true` |
+| `POST /v1/embeddings` | virtual | Embeddings |
+| `POST /admin/keys` | admin | Create a key; the response is the only time the full key is shown |
+| `GET /admin/keys` | admin | List the keys with their visible prefix |
+| `PATCH /admin/keys/{id}` | admin | Change the name, allowed aliases or limits |
+| `POST /admin/keys/{id}/revoke` | admin | Revoke a key |
+| `GET /admin/usage` | admin | Requests, tokens, cost and savings by day or model |
+| `GET /metrics` | none | Prometheus metrics |
+| `GET /docs` | none | OpenAPI page |
+
+### Call the gateway
+
+With Ollama and the fake provider running, and a key in `SWITCHYARD_KEY`:
+
+```bash
+curl http://127.0.0.1:8700/v1/models -H "authorization: Bearer $SWITCHYARD_KEY"
+curl http://127.0.0.1:8700/v1/chat/completions \
+  -H "authorization: Bearer $SWITCHYARD_KEY" \
+  -H "content-type: application/json" \
+  -d '{"model": "chat-fast", "messages": [{"role": "user", "content": "hello"}]}'
+curl http://127.0.0.1:8700/v1/embeddings \
+  -H "authorization: Bearer $SWITCHYARD_KEY" \
+  -H "content-type: application/json" \
+  -d '{"model": "embed", "input": "hello"}'
+```
+
+Any OpenAI client works by changing its base URL and key:
+
+```python
+import os
+
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8700/v1", api_key=os.environ["SWITCHYARD_KEY"])
+completion = client.chat.completions.create(
+    model="chat-fast", messages=[{"role": "user", "content": "hello"}]
+)
+```
+
+An unknown alias is `404 model_not_found`. Provider failures come back in the OpenAI error format:
+`400 upstream_rejected_request` when the provider refuses the request itself, `502 upstream_error` when it fails or
+cannot be reached, `504 upstream_timeout` when it does not answer in time, all after every target of the alias has
+been tried. `503 no_available_target` means every target is being skipped for now (see [Fallback](#fallback)).
+Responses carry `x-request-id`, `x-switchyard-provider` and `x-switchyard-model` headers, naming the target that
+answered.
+
+## How it works
 
 ### Models and aliases
 
@@ -186,42 +377,6 @@ Three limits per key are kept in Redis, so every gateway instance sees the same 
   so an outage does not slow requests down.
 - Gateway instances use their own clocks for the minute, the day and the lease end, so their clocks must be in sync
   (NTP).
-
-### Call the gateway
-
-With Ollama and the fake provider running, and a key in `SWITCHYARD_KEY`:
-
-```bash
-curl http://127.0.0.1:8700/v1/models -H "authorization: Bearer $SWITCHYARD_KEY"
-curl http://127.0.0.1:8700/v1/chat/completions \
-  -H "authorization: Bearer $SWITCHYARD_KEY" \
-  -H "content-type: application/json" \
-  -d '{"model": "chat-fast", "messages": [{"role": "user", "content": "hello"}]}'
-curl http://127.0.0.1:8700/v1/embeddings \
-  -H "authorization: Bearer $SWITCHYARD_KEY" \
-  -H "content-type: application/json" \
-  -d '{"model": "embed", "input": "hello"}'
-```
-
-Any OpenAI client works by changing its base URL and key:
-
-```python
-import os
-
-from openai import OpenAI
-
-client = OpenAI(base_url="http://127.0.0.1:8700/v1", api_key=os.environ["SWITCHYARD_KEY"])
-completion = client.chat.completions.create(
-    model="chat-fast", messages=[{"role": "user", "content": "hello"}]
-)
-```
-
-An unknown alias is `404 model_not_found`. Provider failures come back in the OpenAI error format:
-`400 upstream_rejected_request` when the provider refuses the request itself, `502 upstream_error` when it fails or
-cannot be reached, `504 upstream_timeout` when it does not answer in time, all after every target of the alias has
-been tried. `503 no_available_target` means every target is being skipped for now (see [Fallback](#fallback)).
-Responses carry `x-request-id`, `x-switchyard-provider` and `x-switchyard-model` headers, naming the target that
-answered.
 
 ### Streaming
 
@@ -393,9 +548,10 @@ is an admin, which is fine on your own machine only. The dashboard (`deploy/graf
 rows for traffic, latency and tokens, the cache, resilience (fallbacks, skipped limit checks, breakers) and cost per
 API key and model from PostgreSQL.
 
-Prometheus runs in a container and reaches the gateway through `host.docker.internal:8700`. On Linux that address is
-the Docker bridge, not `127.0.0.1`, so start the gateway with `SWITCHYARD_HOST=0.0.0.0` there (on a trusted network
-only, the gateway is then reachable from other machines).
+Prometheus runs in a container and reaches the gateway through `host.docker.internal:8700`, whether the gateway runs
+in Docker (`--profile app`) or from source. From source on Linux, that address is the Docker bridge, not `127.0.0.1`,
+so start the gateway with `SWITCHYARD_HOST=0.0.0.0` there (on a trusted network only, the gateway is then reachable
+from other machines).
 
 See [ADR 0006](docs/adr/0006-label-metrics-by-model-and-read-cost-per-key-from-postgres.md).
 
@@ -418,9 +574,35 @@ load tool, PostgreSQL and Redis (50-token streams at 10 tokens per second, 30 s 
   FastAPI's thread pool, and uvicorn used h11, an HTTP parser written in Python. Endpoints and dependencies are all
   `async def` now, and uvicorn runs on uvloop and httptools.
 - More streams need more gateway processes, not threads.
+- On a 2-vCPU machine that also ran Ollama, Prometheus and Grafana, latency grew from 200 streams while the gateway
+  used 59 % of a core: there the machine ran out of CPU first.
 
 Method, both runs and the profiles: [docs/load-test.md](docs/load-test.md). See
 [ADR 0007](docs/adr/0007-keep-the-event-loop-free-and-scale-with-processes.md).
+
+## Design decisions
+
+| Decision | Why | ADR |
+|---|---|---|
+| Python and FastAPI, async from end to end | A gateway mostly waits on providers, Redis and PostgreSQL; one process can hold thousands of waiting requests | [0001](docs/adr/0001-build-the-gateway-in-python-with-fastapi.md) |
+| The OpenAI API is the only client contract; gateway details travel in `x-switchyard-*` headers | Every OpenAI client and SDK works unchanged | [0002](docs/adr/0002-use-the-openai-api-as-the-only-client-contract.md) |
+| Reserve tokens before a request and settle after it; let requests pass when Redis is down | Concurrent requests cannot overspend a budget; a Redis outage does not stop traffic | [0003](docs/adr/0003-reserve-and-settle-a-daily-token-budget.md) |
+| Fall back only before the first token, with a breaker per target | Another model would not continue a sentence; a dead target is skipped instead of tried on every request | [0004](docs/adr/0004-fall-back-before-the-first-token-with-a-breaker-per-target.md) |
+| Semantic cache only for single questions, off by default, with a measured limit | A wrong answer is worse than a paid one | [0005](docs/adr/0005-match-single-questions-by-embedding-distance-in-postgres.md) |
+| Metrics labelled by alias and model, cost per key read from PostgreSQL | A key label would multiply every time series by the number of keys | [0006](docs/adr/0006-label-metrics-by-model-and-read-cost-per-key-from-postgres.md) |
+| Nothing on the request path runs in a thread; uvloop and httptools; scale with processes | With seven thread pool hops per request and a pure-Python HTTP parser, the gateway added 928 ms at p95 with 300 streams; now 18 ms | [0007](docs/adr/0007-keep-the-event-loop-free-and-scale-with-processes.md) |
+
+## Known limits
+
+- **One process relays about 4,000 tokens per second** on a 4-vCPU machine. More traffic needs more gateway processes
+  behind a load balancer, which this repository does not set up.
+- **Some state is per process:** circuit breakers, and the 10-second key cache (a key revoked on one instance works on
+  another for up to 10 s).
+- **Limits fail open:** while Redis is down, requests pass without limits and are still recorded in PostgreSQL.
+- **The semantic cache with `qwen3-embedding:0.6b` finds only nearly identical questions** at the limit that gives no
+  wrong answers (1 of 30 reworded questions).
+- **`/metrics`, the fake provider and Grafana have no login.** Keep their ports private.
+- **Only OpenAI-compatible providers.** A provider with its own API needs an adapter.
 
 ## Checks
 
@@ -432,6 +614,17 @@ uv run pytest
 ```
 
 The database and Redis tests start PostgreSQL and Redis in Docker with Testcontainers, so Docker must be running.
+CI also builds the image, starts everything with `docker compose --profile app up --wait`, and sends a key, a
+cached request, a stream, a usage report and a metrics read through the running containers.
+
+## Roadmap
+
+- A remote GPU provider: vLLM on a rented GPU as another OpenAI-compatible target, with fallback to Ollama when the
+  machine goes away.
+- A GPU load test: total tokens per second and time to first token for vLLM and Ollama at 1 to 64 concurrent
+  requests.
+- Several gateway processes behind a load balancer, measured with the same load tool.
+- Alert rules for time to first token, error rate and gateway CPU.
 
 ## Documentation
 

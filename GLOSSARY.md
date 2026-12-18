@@ -60,3 +60,5 @@
 | **Event loop** | The asyncio loop that runs all of the gateway's requests in turns on one thread. While one piece of code runs without awaiting, every other request waits. |
 | **Thread pool** | The worker threads where FastAPI runs endpoints and dependencies written as `def`, so that they cannot block the event loop. Each trip there and back costs time; the gateway's are all `async def`. |
 | **uvloop, httptools** | uvloop is an event loop for asyncio built on libuv. httptools is the HTTP parser of Node.js (llhttp) for Python. uvicorn uses both instead of the standard loop and h11. |
+| **Compose profile** | A name on services in `compose.yaml` that start only when asked for (`--profile app`). Here: the migrations, the fake provider and the gateway. Without it, `docker compose up` starts only the databases and dashboards. |
+| **Smoke test** | A short check that the whole system starts and answers, not a full test. CI's compose job creates a key and sends a few requests through the running containers. |
