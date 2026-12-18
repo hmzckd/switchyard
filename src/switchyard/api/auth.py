@@ -27,7 +27,7 @@ async def get_caller(request: Request) -> KeyRecord:
     return record
 
 
-def require_admin(request: Request) -> None:
+async def require_admin(request: Request) -> None:
     settings: Settings = request.app.state.settings
     expected = settings.admin_key.get_secret_value().encode()
     if not hmac.compare_digest(bearer_token(request).encode(), expected):

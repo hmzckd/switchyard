@@ -54,3 +54,9 @@
 | **Cardinality** | The number of time series a metric produces: every combination of its label values. Labels with an open-ended list of values, such as API keys, make it grow without limit. |
 | **Scrape** | Prometheus reading `/metrics` on a schedule (every 5 seconds here) and storing the values with a timestamp. |
 | **Dashboard** | A Grafana page of panels, each one a query to Prometheus or PostgreSQL drawn as a graph, number or table. |
+| **Load test** | Sending a planned amount of traffic to a system and measuring latency, errors and resource use. Here: the same streams straight to the fake provider and through the gateway, so the difference is what the gateway adds. |
+| **Open loop** | Starting requests at a fixed rate whatever the system does, as independent users do. A closed loop starts a request only after the previous one answered, so it slows down with the system and hides the queue. |
+| **Coordinated omission** | Measuring latency from when a request was actually sent, so the time it waited to be sent is lost. The load tool measures from when each request was due. |
+| **Event loop** | The asyncio loop that runs all of the gateway's requests in turns on one thread. While one piece of code runs without awaiting, every other request waits. |
+| **Thread pool** | The worker threads where FastAPI runs endpoints and dependencies written as `def`, so that they cannot block the event loop. Each trip there and back costs time; the gateway's are all `async def`. |
+| **uvloop, httptools** | uvloop is an event loop for asyncio built on libuv. httptools is the HTTP parser of Node.js (llhttp) for Python. uvicorn uses both instead of the standard loop and h11. |

@@ -56,7 +56,7 @@ class UsageReport(BaseModel):
     total: UsageLine
 
 
-def get_store(request: Request) -> UsageStore:
+async def get_store(request: Request) -> UsageStore:
     store: UsageStore = request.app.state.usage_store
     return store
 

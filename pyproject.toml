@@ -7,6 +7,7 @@ requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
     "fastapi>=0.168",
+    "httptools>=0.9",
     "httpx2>=2.18",
     "pgvector>=0.5.1",
     "prometheus-client>=0.27.0",
@@ -17,6 +18,7 @@ dependencies = [
     "redis>=8.2.1",
     "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn>=0.57",
+    "uvloop>=0.24 ; sys_platform != 'win32'",
 ]
 
 [project.scripts]
@@ -50,7 +52,7 @@ select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests", "tools"]
+files = ["src", "tests", "tools", "loadtest"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

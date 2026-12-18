@@ -1,9 +1,12 @@
 import logging
+import sys
 
 import uvicorn
 
 from switchyard.app import create_app
 from switchyard.config import Settings
+
+EVENT_LOOP = "asyncio" if sys.platform == "win32" else "uvloop"
 
 
 def main() -> None:
@@ -19,6 +22,8 @@ def main() -> None:
         port=settings.port,
         log_level=settings.log_level,
         access_log=False,
+        loop=EVENT_LOOP,
+        http="httptools",
     )
 
 

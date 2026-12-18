@@ -9,7 +9,7 @@ from switchyard.limits.limiter import Decision, Limiter, Reservation
 from switchyard.usage.meter import Meter
 
 
-def get_limiter(request: Request) -> Limiter:
+async def get_limiter(request: Request) -> Limiter:
     limiter: Limiter = request.app.state.limiter
     return limiter
 

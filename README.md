@@ -15,7 +15,7 @@ drives the tests, CI and load tests.
 | Area | Choice |
 |---|---|
 | Language | Python 3.14, uv |
-| Web | FastAPI, Pydantic, uvicorn |
+| Web | FastAPI, Pydantic, uvicorn (uvloop, httptools) |
 | Data | PostgreSQL 18 with pgvector, SQLAlchemy (async), Alembic, Redis 8 |
 | Observability | Prometheus (prometheus-client), Grafana |
 | Quality | pytest, Testcontainers, ruff, mypy (strict) |
@@ -399,6 +399,29 @@ only, the gateway is then reachable from other machines).
 
 See [ADR 0006](docs/adr/0006-label-metrics-by-model-and-read-cost-per-key-from-postgres.md).
 
+### Load test
+
+`uv run python -m loadtest` sends the same open-loop load of streams straight to the fake provider and then through
+the gateway, and prints what the gateway adds. Measured on one 4-vCPU machine that also ran the fake provider, the
+load tool, PostgreSQL and Redis (50-token streams at 10 tokens per second, 30 s per level):
+
+| Streams | Added TTFT p50 | Added TTFT p95 | Gateway CPU | Gateway memory (peak) |
+| --- | --- | --- | --- | --- |
+| 100 | +5 ms | +8 ms | 30 % | 130 MB |
+| 300 | +7 ms | +18 ms | 71 % | 145 MB |
+| 500 | +198 ms | +634 ms | 98 % | 169 MB |
+| 1000 | +23.6 s | +27.9 s | - | 186 MB |
+
+- One gateway process relays about 4,000 events (tokens) per second. Above that, requests wait for the event loop:
+  time to first token grows by seconds, but no request failed.
+- The first run was saturated at 300 streams (+928 ms at p95). Seven dependencies of the chat endpoint ran in
+  FastAPI's thread pool, and uvicorn used h11, an HTTP parser written in Python. Endpoints and dependencies are all
+  `async def` now, and uvicorn runs on uvloop and httptools.
+- More streams need more gateway processes, not threads.
+
+Method, both runs and the profiles: [docs/load-test.md](docs/load-test.md). See
+[ADR 0007](docs/adr/0007-keep-the-event-loop-free-and-scale-with-processes.md).
+
 ## Checks
 
 ```bash
@@ -415,3 +438,4 @@ The database and Redis tests start PostgreSQL and Redis in Docker with Testconta
 - [GLOSSARY.md](GLOSSARY.md): the words this project uses
 - [docs/adr](docs/adr): architecture decisions
 - [docs/measurements](docs/measurements): measured results the defaults come from
+- [docs/load-test.md](docs/load-test.md): how much latency the gateway adds under load

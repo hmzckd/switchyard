@@ -65,12 +65,12 @@ class KeyList(BaseModel):
     data: list[KeyView]
 
 
-def get_store(request: Request) -> KeyStore:
+async def get_store(request: Request) -> KeyStore:
     store: KeyStore = request.app.state.key_store
     return store
 
 
-def get_cache(request: Request) -> KeyCache:
+async def get_cache(request: Request) -> KeyCache:
     cache: KeyCache = request.app.state.keys
     return cache
 

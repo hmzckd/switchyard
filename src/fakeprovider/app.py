@@ -68,7 +68,7 @@ class ChaosResponse(BaseModel):
     down_for_seconds: float
 
 
-def get_state(request: Request) -> ProviderState:
+async def get_state(request: Request) -> ProviderState:
     state: ProviderState = request.app.state.provider
     return state
 
@@ -76,7 +76,7 @@ def get_state(request: Request) -> ProviderState:
 StateDep = Annotated[ProviderState, Depends(get_state)]
 
 
-def require_api_key(request: Request, state: StateDep) -> None:
+async def require_api_key(request: Request, state: StateDep) -> None:
     expected = state.settings.api_key
     if expected is None:
         return
