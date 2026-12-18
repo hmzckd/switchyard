@@ -38,7 +38,10 @@ Three questions need an answer:
 5. **State is read when Prometheus asks.** The breaker gauge reads the router's breakers at scrape time instead of
    being updated on every state change. Open streams is a gauge that the relay raises and lowers in a `finally`, so a
    client that leaves half way does not leave it raised.
-6. **`/metrics` needs no key.** Prometheus would need a secret otherwise, and the metrics contain no key, prompt or
+6. **Known series start at 0.** At startup the gateway creates the series of every alias, target and status the
+   catalog allows. Added after the first run on Colab: a model that got one request showed 0 in Prometheus, because
+   a series that appears with the value 1 has no earlier sample for `increase()` to compare with.
+7. **`/metrics` needs no key.** Prometheus would need a secret otherwise, and the metrics contain no key, prompt or
    answer. The port is meant to stay private.
 
 ## Consequences
@@ -50,6 +53,8 @@ Three questions need an answer:
 - A new alias or model adds series; a new key does not.
 - Percentiles are estimates: a p95 inside the 0.25 to 0.5 second bucket is interpolated within that bucket. Buckets
   were chosen for the range we see (50 ms warm local model to 120 s cold start).
-- Counters restart from zero when the gateway restarts. `rate()` and `increase()` handle the reset, but the first
-  increase of a series that did not exist before the restart can be missed.
+- Counters restart from zero when the gateway restarts; `rate()` and `increase()` handle the reset. What happened
+  in the last seconds before a crash never reaches Prometheus.
+- `/metrics` has about 600 `switchyard_*` lines at startup with the default catalog, most of them 0. Rate panels on the
+  dashboard hide series at 0.
 - A process restart loses nothing important: the database still has every request.

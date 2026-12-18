@@ -271,7 +271,7 @@
     {
       "type": "timeseries",
       "title": "Requests per second by alias and outcome",
-      "description": "ok, error, cancelled (the client left) and limited (refused by a rate limit or budget).",
+      "description": "ok, error, cancelled (the client left) and limited (refused by a rate limit or budget). Series at zero are hidden.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -305,7 +305,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (alias, status) (rate(switchyard_requests_total[1m]))",
+          "expr": "sum by (alias, status) (rate(switchyard_requests_total[1m])) > 0",
           "legendFormat": "{{alias}} {{status}}"
         }
       ],
@@ -483,7 +483,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (provider, model, direction) (rate(switchyard_tokens_total[1m]))",
+          "expr": "sum by (provider, model, direction) (rate(switchyard_tokens_total[1m])) > 0",
           "legendFormat": "{{provider}}/{{model}} {{direction}}"
         }
       ],
@@ -532,7 +532,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (alias, result) (rate(switchyard_cache_total[1m]))",
+          "expr": "sum by (alias, result) (rate(switchyard_cache_total[1m])) > 0",
           "legendFormat": "{{alias}} {{result}}"
         }
       ],
@@ -646,7 +646,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (alias, provider, model) (rate(switchyard_fallback_total[1m])) * 60",
+          "expr": "sum by (alias, provider, model) (rate(switchyard_fallback_total[1m])) * 60 > 0",
           "legendFormat": "answered by {{provider}}/{{model}} for {{alias}}"
         },
         {

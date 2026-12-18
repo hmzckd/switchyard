@@ -378,6 +378,10 @@ The `process_*` and `python_*` metrics of the gateway process are included as we
 
   The estimate is only as fine as the buckets: a p95 between the 0.25 s and 0.5 s buckets is interpolated inside that
   range. The buckets go from 50 ms (a warm local model) to 120 s (a cold start on a slow machine).
+- **Every series starts at 0.** When the gateway starts, it creates the series of every alias, target and status in
+  the catalog with the value 0. A series that only appeared with its first request would start at 1, and
+  `rate()` and `increase()` would never count that request. Series that cannot happen are left out, such as a
+  fallback to the first target or the time to first token of an embedding alias. The dashboard hides series at 0.
 - **Open streams** counts streams relayed from a provider. A cache hit replayed as a stream is not counted. A stream
   leaves the gauge when it ends, fails or the client disconnects.
 - **Semantic distance** records the distance to the nearest stored question on every semantic cache lookup, hit or

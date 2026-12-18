@@ -8,7 +8,7 @@ from switchyard.keys.secrets import hash_key
 from switchyard.usage.entries import UsageEntry
 from switchyard.usage.metrics import Metrics
 from tests.support.keys import TEST_KEY, StaticKeys
-from tests.support.metrics import scrape, value
+from tests.support.metrics import present, scrape, value
 from tests.support.polling import eventually
 from tests.support.sse import DONE, parse_events
 from tests.support.usage import MemorySink
@@ -143,6 +143,42 @@ async def test_no_api_key_ends_up_in_a_label(
     assert "key" not in {
         name for line in text.splitlines() if not line.startswith("#") for name in label_names(line)
     }
+
+
+async def test_every_series_the_catalog_allows_is_there_before_the_first_request(
+    client: AsyncClient,
+) -> None:
+    text = await scrape(client)
+
+    backup = {"alias": "chat-smart", "provider": "fake", "model": "sim-large"}
+    first = {"alias": "chat-smart", "provider": "fake", "model": "sim-small"}
+    embed = {"alias": "embed", "provider": "fake", "model": "sim-embed"}
+    assert present(text, "switchyard_requests_total", **backup, status="ok") == [0.0]
+    assert present(text, "switchyard_requests_total", **embed, status="limited") == [0.0]
+    assert present(text, "switchyard_request_duration_seconds_count", **first, status="error") == [
+        0.0
+    ]
+    assert present(text, "switchyard_ttft_seconds_count", **backup) == [0.0]
+    assert present(text, "switchyard_tokens_total", **backup, direction="completion") == [0.0]
+    assert present(text, "switchyard_fallback_total", **backup) == [0.0]
+    assert present(text, "switchyard_cache_total", alias="faq", result="semantic-hit") == [0.0]
+    assert present(text, "switchyard_cache_total", alias="embed", result="bypass") == [0.0]
+    assert present(text, "switchyard_open_streams", alias="chat-smart") == [0.0]
+    assert present(text, "switchyard_semantic_distance_count", alias="faq") == [0.0]
+
+
+async def test_series_that_can_never_happen_are_not_made_up(client: AsyncClient) -> None:
+    text = await scrape(client)
+
+    first = {"alias": "chat-smart", "provider": "fake", "model": "sim-small"}
+    embed = {"alias": "embed", "provider": "fake", "model": "sim-embed"}
+    assert present(text, "switchyard_fallback_total", **first) == []
+    assert present(text, "switchyard_ttft_seconds_count", **embed) == []
+    assert present(text, "switchyard_tokens_total", **embed, direction="completion") == []
+    assert present(text, "switchyard_cache_total", alias="embed", result="miss") == []
+    assert present(text, "switchyard_cache_total", alias="cloud-sim", result="semantic-hit") == []
+    assert present(text, "switchyard_open_streams", alias="embed") == []
+    assert present(text, "switchyard_semantic_distance_count", alias="cloud-sim") == []
 
 
 def label_names(line: str) -> list[str]:

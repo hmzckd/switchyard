@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator, Iterable
 from contextlib import aclosing
+from typing import get_args
 
 from prometheus_client import (
     CollectorRegistry,
@@ -12,8 +13,10 @@ from prometheus_client import (
 from prometheus_client.core import GaugeMetricFamily, Metric
 from prometheus_client.registry import Collector
 
+from switchyard.cache.answers import CacheStatus
+from switchyard.routing.catalog import Alias, Catalog
 from switchyard.routing.router import Router, label
-from switchyard.usage.entries import UsageEntry
+from switchyard.usage.entries import Status, UsageEntry
 
 TARGET = ("alias", "provider", "model")
 TTFT_BUCKETS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0)
@@ -106,6 +109,28 @@ class Metrics:
 
     def watch(self, router: Router) -> None:
         self.registry.register(BreakerStates(router))
+        self.start_at_zero(router.catalog)
+
+    def start_at_zero(self, catalog: Catalog) -> None:
+        for name, alias in catalog.aliases.items():
+            chat = alias.kind == "chat"
+            for result in cache_results(alias):
+                self.cache.labels(name, result)
+            if chat:
+                self.open_streams.labels(name)
+            if alias.semantic_cache:
+                self.semantic_distance.labels(name)
+            for position, target in enumerate(alias.targets):
+                answered_by = (name, target.provider, target.model)
+                for status in get_args(Status):
+                    self.requests.labels(*answered_by, status)
+                    self.duration.labels(*answered_by, status)
+                self.tokens.labels(*answered_by, "prompt")
+                if chat:
+                    self.tokens.labels(*answered_by, "completion")
+                    self.ttft.labels(*answered_by)
+                if position > 0:
+                    self.fallbacks.labels(*answered_by)
 
     def observe(self, entry: UsageEntry) -> None:
         target = (entry.alias, entry.provider, entry.model)
@@ -136,3 +161,12 @@ class Metrics:
                     yield event
         finally:
             streams.dec()
+
+
+def cache_results(alias: Alias) -> list[str]:
+    if alias.kind != "chat":
+        return ["bypass"]
+    results: list[str] = list(get_args(CacheStatus))
+    if not alias.semantic_cache:
+        results.remove("semantic-hit")
+    return results
