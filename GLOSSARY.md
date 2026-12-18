@@ -56,6 +56,7 @@
 | **Dashboard** | A Grafana page of panels, each one a query to Prometheus or PostgreSQL drawn as a graph, number or table. |
 | **Load test** | Sending a planned amount of traffic to a system and measuring latency, errors and resource use. Here: the same streams straight to the fake provider and through the gateway, so the difference is what the gateway adds. |
 | **Open loop** | Starting requests at a fixed rate whatever the system does, as independent users do. A closed loop starts a request only after the previous one answered, so it slows down with the system and hides the queue. |
+| **Closed loop** | N users that each send a request, wait for the whole answer and then send the next one, so N requests are always in flight. It hides the queue in front of a service, but it answers what a model server does with N requests at once: the GPU load test uses it. |
 | **Coordinated omission** | Measuring latency from when a request was actually sent, so the time it waited to be sent is lost. The load tool measures from when each request was due. |
 | **Event loop** | The asyncio loop that runs all of the gateway's requests in turns on one thread. While one piece of code runs without awaiting, every other request waits. |
 | **Thread pool** | The worker threads where FastAPI runs endpoints and dependencies written as `def`, so that they cannot block the event loop. Each trip there and back costs time; the gateway's are all `async def`. |
@@ -66,5 +67,6 @@
 | **vLLM** | A model server for GPUs that many clients share. It speaks the OpenAI API, checks a bearer key and exports Prometheus metrics. `chat-big` uses it. |
 | **KV cache** | The attention keys and values of every token a running request has read or written. It lives in GPU memory and grows with each token, so it decides how many requests fit on the GPU at once. |
 | **Continuous batching** | Running every active request together in one step on the GPU, and letting new requests join and finished ones leave between steps instead of waiting for a whole batch to end. |
+| **Throughput** | The work a server finishes per second. For a model server: output tokens per second over all requests. Batching raises it, while each single answer may get slower. |
 | **Quantization** | Storing weights with fewer bits. AWQ keeps 4 bits per weight, so `Qwen3-32B` takes about 19 GB instead of 65 GB, with a small loss in quality. |
 | **GPU memory share** | The part of GPU memory vLLM may use (`--gpu-memory-utilization`). Here it is set from the memory that is free when vLLM starts, because Ollama uses the same GPU. |

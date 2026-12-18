@@ -7,7 +7,7 @@ latency of every request.
 
 It runs fully on a local machine: [Ollama](https://ollama.com) serves the real models, and a small fake provider
 drives the tests, CI and load tests. A [Colab notebook](colab/remote-gpu.ipynb) adds a 32B model served by
-[vLLM](https://docs.vllm.ai) on a GPU as one more provider.
+[vLLM](https://docs.vllm.ai) on a GPU as one more provider, and load-tests vLLM against Ollama on the same GPU.
 
 ## What it includes
 
@@ -109,7 +109,7 @@ src/fakeprovider/      OpenAI-compatible fake model server
 config/models.yaml     providers, aliases, targets and prices
 migrations/            Alembic migrations
 deploy/                Prometheus and Grafana provisioning, dashboard
-loadtest/              open-loop load tool
+loadtest/              load tools: open loop through the gateway, closed loop for a model server
 tools/                 semantic cache limit measurement
 http/                  ready-made requests (.http files)
 colab/                 remote GPU notebook and the vLLM start script
@@ -592,7 +592,7 @@ Method, both runs and the profiles: [docs/load-test.md](docs/load-test.md). See
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hmzckd/switchyard/blob/main/colab/remote-gpu.ipynb)
 
 [`colab/remote-gpu.ipynb`](colab/remote-gpu.ipynb) runs the gateway with a real GPU model server behind it on a
-Colab A100 (40 or 80 GB), in about 10 minutes:
+Colab A100 (40 or 80 GB). The demo takes about 10 minutes, the [GPU load test](#gpu-load-test) after it about 15:
 
 - vLLM serves `Qwen/Qwen3-32B-AWQ` (4-bit, about 19 GB) as `Qwen3-32B`, with a bearer key, on the same GPU as
   Ollama's `qwen3:8b`. [`colab/serve-vllm.sh`](colab/serve-vllm.sh) installs vLLM, downloads the model and starts it
@@ -617,7 +617,7 @@ Measured on a Colab A100 40 GB (vLLM 0.35.0, the whole notebook in 10.4 minutes)
 | While vLLM is down | every request answered by `qwen3:8b` in about 0.3 s; the dead port costs milliseconds |
 
 One request at a time the 32B model is about half as fast as the 8B one. vLLM's strength is many requests at once,
-which the GPU load test measures.
+which the [GPU load test](#gpu-load-test) measures.
 
 With `USE_GPU = False` the fake provider stands in for vLLM and Ollama and the notebook runs on a CPU runtime.
 To serve the model on another Linux machine with an NVIDIA GPU:
@@ -629,6 +629,38 @@ VLLM_API_KEY=a-long-random-key VLLM_HOST=0.0.0.0 bash colab/serve-vllm.sh serve
 
 Then point the gateway at it with `SWITCHYARD_VLLM_URL=http://<machine>:8702/v1` and the same key in
 `SWITCHYARD_VLLM_API_KEY`. See [ADR 0008](docs/adr/0008-serve-the-big-model-with-vllm-as-one-more-provider.md).
+
+### GPU load test
+
+Is a GPU model server worth it? The second part of the notebook gives the whole A100 first to vLLM and then to Ollama,
+each serving the same 32B model in 4 bits (vLLM: `Qwen3-32B` AWQ; Ollama: `qwen3:32b`, Q4_K_M), and keeps 1, 8, 32
+and 64 users streaming from it.
+
+`uv run python -m loadtest.capacity` keeps N users busy against one OpenAI-compatible server: each user sends a
+question, reads the streamed answer to the end and sends the next one. Unlike the gateway's load test this is a
+closed loop on purpose, because here the number of requests in flight is the thing that changes. Every user asks a
+different question for about 250 words, answers stop at 256 tokens and thinking is off. Each level runs 60 s, and
+the first 10 s are not counted. For each level it reports:
+
+- **Output tokens per second:** every answer token that arrived in the window, divided by its length. What the GPU
+  produces. When a server packs several tokens into one streamed chunk, the answer's token count from `usage` is
+  spread over its chunks.
+- **Time to first token,** p50 and p95, from sending a question, including the requests that had no first token yet
+  when the window closed.
+- **Tokens per second of one answer** once it has started. What one user feels.
+- **Peaks of server metrics** with `--metrics-url` and `--peak`, such as vLLM's running and waiting requests and KV
+  cache use. The notebook adds how busy the GPU was and how much memory it used.
+
+Ollama serves one request per model at a time by default (`OLLAMA_NUM_PARALLEL=1`) and queues the rest. In the test
+it gets 64 parallel slots of 512 tokens each, so both servers have room for every user; vLLM gets up to 90 % of the
+GPU.
+
+```bash
+LOADTEST_API_KEY=the-vllm-key uv run python -m loadtest.capacity --name vllm \
+  --base-url http://127.0.0.1:8702/v1 --model Qwen3-32B \
+  --extra '{"chat_template_kwargs": {"enable_thinking": false}}' \
+  --users 1 8 32 64 --json capacity-vllm.json
+```
 
 ## Design decisions
 
@@ -674,8 +706,6 @@ cached request, a stream, a usage report and a metrics read through the running 
 
 ## Roadmap
 
-- A GPU load test: total tokens per second and time to first token for vLLM and Ollama at 1 to 64 concurrent
-  requests.
 - Several gateway processes behind a load balancer, measured with the same load tool.
 - Alert rules for time to first token, error rate and gateway CPU.
 
