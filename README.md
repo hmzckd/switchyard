@@ -664,6 +664,27 @@ LOADTEST_API_KEY=the-vllm-key uv run python -m loadtest.capacity --name vllm \
   --users 1 8 32 64 --json capacity-vllm.json
 ```
 
+Measured on a Colab A100 40 GB (vLLM 0.35.0, Ollama 0.40):
+
+| Users | vLLM tokens/s | Ollama tokens/s | vLLM / Ollama | TTFT p50, vLLM / Ollama | One answer, vLLM / Ollama |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 57 | 39 | 1.5x | 33 / 102 ms | 57 / 40 tokens/s |
+| 8 | 434 | 205 | 2.1x | 119 / 592 ms | 55 / 35 tokens/s |
+| 32 | 1,366 | 377 | 3.6x | 341 / 1,598 ms | 45 / 13 tokens/s |
+| 64 | 1,760 | 442 | 4.0x | 639 / 2,947 ms | 29 / 7 tokens/s |
+
+- **Batching multiplies what one GPU produces.** From 1 to 64 users vLLM's output grew 31 times while one answer
+  slowed to half: every step reads the 18 GiB of weights once, for one request or for 64.
+- **vLLM kept the GPU busy all the time;** with more than one user Ollama left it idle 34 to 42 % of the time, and its
+  output grew 11 times.
+- **At 64 users** a user waited 0.6 s for the first token and 9.3 s for the whole answer on vLLM, 2.9 s and 38 s on
+  Ollama. vLLM never queued a request, and its KV cache was a third full.
+- **Warm up before measuring.** Ollama's first request after loading took 18 s for a 39-token prompt. In the first
+  run it fell into the 1-user level and the numbers did not add up, which is why the tool reports the request time
+  and the notebook times one stream before each run.
+
+Method, both runs and the limits: [docs/gpu-load-test.md](docs/gpu-load-test.md).
+
 ## Design decisions
 
 | Decision | Why | ADR |
@@ -675,7 +696,7 @@ LOADTEST_API_KEY=the-vllm-key uv run python -m loadtest.capacity --name vllm \
 | Semantic cache only for single questions, off by default, with a measured limit | A wrong answer is worse than a paid one | [0005](docs/adr/0005-match-single-questions-by-embedding-distance-in-postgres.md) |
 | Metrics labelled by alias and model, cost per key read from PostgreSQL | A key label would multiply every time series by the number of keys | [0006](docs/adr/0006-label-metrics-by-model-and-read-cost-per-key-from-postgres.md) |
 | Nothing on the request path runs in a thread; uvloop and httptools; scale with processes | With seven thread pool hops per request and a pure-Python HTTP parser, the gateway added 928 ms at p95 with 300 streams; now 18 ms | [0007](docs/adr/0007-keep-the-event-loop-free-and-scale-with-processes.md) |
-| The big model runs on vLLM, 4-bit AWQ, as one more provider in the catalog | A GPU server shared by many clients; AWQ fits a 32B model and the fallback model on one 40 GB card | [0008](docs/adr/0008-serve-the-big-model-with-vllm-as-one-more-provider.md) |
+| The big model runs on vLLM, 4-bit AWQ, as one more provider in the catalog | A GPU server shared by many clients: 4 times Ollama's tokens per second with 64 users on the same A100; AWQ fits a 32B model and the fallback model on one 40 GB card | [0008](docs/adr/0008-serve-the-big-model-with-vllm-as-one-more-provider.md) |
 
 ## Known limits
 
@@ -717,4 +738,5 @@ cached request, a stream, a usage report and a metrics read through the running 
 - [docs/adr](docs/adr): architecture decisions
 - [docs/measurements](docs/measurements): measured results the defaults come from
 - [docs/load-test.md](docs/load-test.md): how much latency the gateway adds under load
+- [docs/gpu-load-test.md](docs/gpu-load-test.md): vLLM and Ollama on one A100 with 1 to 64 users
 - [colab/remote-gpu.ipynb](colab/remote-gpu.ipynb): the remote GPU demo

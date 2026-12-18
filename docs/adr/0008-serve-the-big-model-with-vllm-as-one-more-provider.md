@@ -50,13 +50,17 @@ Options for the model server:
 
 - `colab/remote-gpu.ipynb` ran the demo on an A100 40 GB in 10.4 minutes. Ollama with `qwen3:8b` took 6.3 GB, so
   vLLM's share was 0.77: 18.2 GiB of weights and 10.5 GiB of KV cache, room for 38,400 tokens. Starting vLLM took
-  151 s the first time and 69 s after a kill, because the compiled model is kept on disk. With `USE_GPU = False` the fake provider stands in for vLLM and Ollama, and the same cells run on a CPU.
+  151 s the first time and 69 s after a kill, because the compiled model is kept on disk. With `USE_GPU = False` the
+  fake provider stands in for vLLM and Ollama, and the same cells run on a CPU.
 - When vLLM disappears, its port refuses connections and `chat-big` moves to `qwen3:8b` within milliseconds; after
   five failures the breaker skips vLLM until it is back (ADR 0004). A stream that is cut after its first token ends
   with an error event, as for any provider. On a separate machine a vanished host stays silent instead, and the 2 s
   connect timeout decides.
-- One request at a time, the 32B model answers more slowly than the 8B one (58 against 127 tokens per second). Its advantage is the number of requests
-  the GPU serves at once, which the GPU load test measures.
+- One request at a time, the 32B model answers more slowly than the 8B one (58 against 127 tokens per second). Its
+  advantage is the number of requests the GPU serves at once. The [GPU load test](../gpu-load-test.md) gave the same
+  model in 4 bits to vLLM and to Ollama on the same A100: with 64 users vLLM produced 1,760 tokens per second against
+  Ollama's 442, kept the GPU busy all the time (Ollama 58 %) and answered the first token in 0.6 s against 2.9 s.
+  Even for one user it was 1.5 times as fast.
 - The reference cost of `Qwen3-32B` uses a hosted price for the same model. The real cost of a GPU you run yourself
   is its time, whether it serves one request or a hundred.
 - vLLM sends its own metrics (`vllm:` prefix: running requests, KV cache use, tokens). The Grafana dashboard does not

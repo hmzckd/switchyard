@@ -63,6 +63,7 @@
 | **uvloop, httptools** | uvloop is an event loop for asyncio built on libuv. httptools is the HTTP parser of Node.js (llhttp) for Python. uvicorn uses both instead of the standard loop and h11. |
 | **Compose profile** | A name on services in `compose.yaml` that start only when asked for (`--profile app`). Here: the migrations, the fake provider and the gateway. Without it, `docker compose up` starts only the databases and dashboards. |
 | **Smoke test** | A short check that the whole system starts and answers, not a full test. CI's compose job creates a key and sends a few requests through the running containers. |
+| **Warm-up** | Work done before measuring so that one-time costs, such as compiling GPU code or filling caches, are not counted. vLLM warms up while it starts; Ollama did it on its first request (18 s in the GPU load test). |
 | **Model server** | A program that keeps a model in GPU memory and answers requests for it over HTTP: Ollama on one machine, vLLM on a shared GPU. |
 | **vLLM** | A model server for GPUs that many clients share. It speaks the OpenAI API, checks a bearer key and exports Prometheus metrics. `chat-big` uses it. |
 | **KV cache** | The attention keys and values of every token a running request has read or written. It lives in GPU memory and grows with each token, so it decides how many requests fit on the GPU at once. |
