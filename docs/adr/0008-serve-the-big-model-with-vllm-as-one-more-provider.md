@@ -48,13 +48,14 @@ Options for the model server:
 
 ## Consequences
 
-- `colab/remote-gpu.ipynb` runs the demo on an A100 in about 20 minutes, most of it installing vLLM and downloading
-  19 GB. With `USE_GPU = False` the fake provider stands in for vLLM and Ollama, and the same cells run on a CPU.
+- `colab/remote-gpu.ipynb` ran the demo on an A100 40 GB in 10.4 minutes. Ollama with `qwen3:8b` took 6.3 GB, so
+  vLLM's share was 0.77: 18.2 GiB of weights and 10.5 GiB of KV cache, room for 38,400 tokens. Starting vLLM took
+  151 s the first time and 69 s after a kill, because the compiled model is kept on disk. With `USE_GPU = False` the fake provider stands in for vLLM and Ollama, and the same cells run on a CPU.
 - When vLLM disappears, its port refuses connections and `chat-big` moves to `qwen3:8b` within milliseconds; after
   five failures the breaker skips vLLM until it is back (ADR 0004). A stream that is cut after its first token ends
   with an error event, as for any provider. On a separate machine a vanished host stays silent instead, and the 2 s
   connect timeout decides.
-- One request at a time, the 32B model answers more slowly than the 8B one. Its advantage is the number of requests
+- One request at a time, the 32B model answers more slowly than the 8B one (58 against 127 tokens per second). Its advantage is the number of requests
   the GPU serves at once, which the GPU load test measures.
 - The reference cost of `Qwen3-32B` uses a hosted price for the same model. The real cost of a GPU you run yourself
   is its time, whether it serves one request or a hundred.

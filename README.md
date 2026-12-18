@@ -592,7 +592,7 @@ Method, both runs and the profiles: [docs/load-test.md](docs/load-test.md). See
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/hmzckd/switchyard/blob/main/colab/remote-gpu.ipynb)
 
 [`colab/remote-gpu.ipynb`](colab/remote-gpu.ipynb) runs the gateway with a real GPU model server behind it on a
-Colab A100 (40 or 80 GB), in about 20 minutes:
+Colab A100 (40 or 80 GB), in about 10 minutes:
 
 - vLLM serves `Qwen/Qwen3-32B-AWQ` (4-bit, about 19 GB) as `Qwen3-32B`, with a bearer key, on the same GPU as
   Ollama's `qwen3:8b`. [`colab/serve-vllm.sh`](colab/serve-vllm.sh) installs vLLM, downloads the model and starts it
@@ -603,6 +603,21 @@ Colab A100 (40 or 80 GB), in about 20 minutes:
   (every request is answered by `qwen3:8b`; after five failures the breaker skips vLLM).
 - vLLM starts again; after 30 s the breaker sends one trial request and `chat-big` is back on the big model.
 - The usage report and `/metrics` show the requests per model and the fallbacks.
+
+Measured on a Colab A100 40 GB (vLLM 0.35.0, the whole notebook in 10.4 minutes):
+
+| What | Result |
+|---|---|
+| Install vLLM, download the model | 67 s, 57 s |
+| Start vLLM | 151 s the first time (45 s of it compiling the model), 69 s after a kill (compiled files reused) |
+| GPU memory | Ollama with `qwen3:8b` 6.3 GB; vLLM's share 0.77: weights 18.2 GiB, KV cache 10.5 GiB |
+| KV cache | 38,400 tokens: 4.7 requests of the full 8,192 tokens at once, or about 90 of 400 tokens |
+| One stream, `chat-big` (Qwen3-32B on vLLM) | first token 0.09 s, 58 tokens per second |
+| One stream, `chat-smart` (`qwen3:8b` on Ollama) | first token 0.02 s, 127 tokens per second |
+| While vLLM is down | every request answered by `qwen3:8b` in about 0.3 s; the dead port costs milliseconds |
+
+One request at a time the 32B model is about half as fast as the 8B one. vLLM's strength is many requests at once,
+which the GPU load test measures.
 
 With `USE_GPU = False` the fake provider stands in for vLLM and Ollama and the notebook runs on a CPU runtime.
 To serve the model on another Linux machine with an NVIDIA GPU:
